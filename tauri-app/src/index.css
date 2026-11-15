@@ -1,0 +1,141 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/* Design tokens (docs/design.md). Motion tokens live in src/lib/motion.ts. */
+:root {
+  /* Set from Windows at startup (main.tsx); these are the spec's fallbacks. */
+  --accent-for-dark: #4cc2ff;
+  --accent-for-light: #005fb8;
+
+  --glass: rgba(243, 243, 246, 0.72);
+  --glass-opaque: #f3f3f6;
+  --haze: rgba(0, 0, 0, 0.04);
+  --haze-strong: rgba(0, 0, 0, 0.07);
+  --seam: rgba(0, 0, 0, 0.08);
+  --paper: #1c1c21;
+  --graphite: #5f5f69;
+  --error: #c42b1c;
+  --accent: var(--accent-for-light);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-paragraph: 10px;
+  --space-list-indent: 18px;
+
+  --size-bar: 56px;
+  --size-panel-width: 420px;
+  --size-panel-max: 480px;
+  /* Transparent space around the panel inside the popup window. */
+  --size-gutter: 16px;
+  --size-button: 28px;
+  --size-icon: 16px;
+  --size-dot: 6px;
+  --size-scrollbar: 4px;
+  --size-scrollbar-min: 24px;
+
+  /* Panel surface; kept inside the gutter (2px + 4px offset + 8px blur < 16px). */
+  --elevation-panel: 0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14);
+
+  /* Overlay scrollbar fade: the spec's icon-swap duration and enter curve. */
+  --duration-fade: 150ms;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass: rgba(32, 32, 36, 0.72);
+    --glass-opaque: #202024;
+    --haze: rgba(255, 255, 255, 0.06);
+    --haze-strong: rgba(255, 255, 255, 0.1);
+    --seam: rgba(255, 255, 255, 0.08);
+    --paper: #ececef;
+    --graphite: #9b9ba4;
+    --error: #ff8a80;
+    --accent: var(--accent-for-dark);
+    --elevation-panel: 0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28);
+  }
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-glass: var(--glass);
+  --color-glass-opaque: var(--glass-opaque);
+  --color-haze: var(--haze);
+  --color-haze-strong: var(--haze-strong);
+  --color-seam: var(--seam);
+  --color-paper: var(--paper);
+  --color-graphite: var(--graphite);
+  --color-error: var(--error);
+  --color-accent: var(--accent);
+
+  /* 4px base: p-1 = --space-1 ... p-6 = --space-6. */
+  --spacing: var(--space-1);
+  --spacing-paragraph: var(--space-paragraph);
+  --spacing-list-indent: var(--space-list-indent);
+  --spacing-bar: var(--size-bar);
+  --spacing-button: var(--size-button);
+  --spacing-icon: var(--size-icon);
+  --spacing-dot: var(--size-dot);
+  --spacing-panel: var(--size-panel-width);
+  --spacing-gutter: var(--size-gutter);
+  --spacing-scrollbar: var(--size-scrollbar);
+
+  --shadow-*: initial;
+  --shadow-panel: var(--elevation-panel);
+}
+
+/* Type and shape tokens, defined here under their spec names. */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+
+  --text-input: 15px;
+  --text-input--line-height: 22px;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-heading: 15px;
+  --text-heading--line-height: 22px;
+  --text-heading--font-weight: 600;
+  --text-meta: 12.5px;
+  --text-meta--line-height: 18px;
+  --text-code: 12.5px;
+  --text-code--line-height: 19px;
+
+  --radius-*: initial;
+  --radius-window: 8px;
+  --radius-control: 6px;
+  --radius-small: 4px;
+}
+
+@layer base {
+  * {
+    @apply border-seam;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-glass-opaque text-body text-paper;
+  }
+  /* The popup window is a transparent canvas; the panel inside it draws the surface. */
+  :root[data-window="popup"] body {
+    @apply overflow-hidden bg-transparent;
+  }
+}
+
+/* Native scrollbars are hidden; ScrollArea draws an overlay thumb instead. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

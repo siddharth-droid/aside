@@ -1,0 +1,4 @@
+# Local tooling
+.claude/
+/package-lock.json
+tauri-app/npm
