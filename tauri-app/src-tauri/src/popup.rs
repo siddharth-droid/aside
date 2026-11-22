@@ -1,78 +1,35 @@
-//! Popup window appearance (Windows accent colour), geometry, and click-through.
+//! Aside's home: a transparent, always-on-top strip down the right edge of the screen.
 //!
-//! The window is a fixed, fully transparent canvas: the panel's largest size plus a gutter on
-//! every side. The panel itself is drawn and animated by the frontend. While the popup is
-//! visible, a tracker lets clicks fall through the window everywhere except over the panel.
+//! The strip is always shown. The docked orb lives at its right edge; the answer panel
+//! opens out of the orb when Aside is summoned. Everything outside the orb and the open
+//! panel is click-through: a background thread polls the cursor and only accepts mouse
+//! input while it is over one of the rectangles the frontend reports.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use tauri::{State, WebviewWindow};
+use serde::Deserialize;
+use tauri::{Monitor, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 
 pub const POPUP_LABEL: &str = "popup";
-pub const PANEL_WIDTH: f64 = 420.0;
-pub const PANEL_MIN_HEIGHT: f64 = 56.0;
-pub const PANEL_MAX_HEIGHT: f64 = 480.0;
-/// Transparent space around the panel, on every side.
-pub const GUTTER: f64 = 16.0;
-pub const WINDOW_WIDTH: f64 = PANEL_WIDTH + 2.0 * GUTTER;
-pub const WINDOW_HEIGHT: f64 = PANEL_MAX_HEIGHT + 2.0 * GUTTER;
+/// Logical width of the strip: the panel, the gap to the orb, the floating orb and its gap to the edge.
+pub const STRIP_WIDTH: f64 = 560.0;
 
-/// How often the cursor is checked against the panel while the popup is visible.
 const HIT_TEST_INTERVAL: Duration = Duration::from_millis(16);
 
-/// Accent fallbacks from the design spec: for dark mode and for light mode.
-const FALLBACK_ACCENT_DARK: &str = "#4CC2FF";
-const FALLBACK_ACCENT_LIGHT: &str = "#005FB8";
-
-/// Given to the popup at startup by `get_appearance`.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Appearance {
-    /// Accent used in dark mode: the light variant of the Windows accent colour.
-    accent_dark: String,
-    /// Accent used in light mode: the dark variant of the Windows accent colour.
-    accent_light: String,
-}
-
-/// Turns off the window's corner rounding and reads the accent colour.
-pub fn apply(window: &WebviewWindow) -> Appearance {
+pub fn prepare(window: &WebviewWindow) {
     disable_corner_rounding(window);
-    let (accent_dark, accent_light) = accent_colors().unwrap_or_else(|| {
-        (FALLBACK_ACCENT_DARK.to_string(), FALLBACK_ACCENT_LIGHT.to_string())
-    });
-    Appearance {
-        accent_dark,
-        accent_light,
-    }
+    hide_from_alt_tab(window);
 }
 
-#[cfg(windows)]
-fn accent_colors() -> Option<(String, String)> {
-    use windows::UI::ViewManagement::{UIColorType, UISettings};
-
-    let settings = UISettings::new().ok()?;
-    let hex = |kind: UIColorType| {
-        let c = settings.GetColorValue(kind).ok()?;
-        Some(format!("#{:02X}{:02X}{:02X}", c.R, c.G, c.B))
-    };
-    // The variants Windows 11 itself uses for accent text and links in each theme.
-    Some((hex(UIColorType::AccentLight2)?, hex(UIColorType::AccentDark1)?))
-}
-
-#[cfg(not(windows))]
-fn accent_colors() -> Option<(String, String)> {
-    None
-}
-
-/// The panel draws its own corners; the window must stay a plain rectangle.
 #[cfg(windows)]
 fn disable_corner_rounding(window: &WebviewWindow) {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+    };
 
     let Ok(hwnd) = window.hwnd() else {
         return;
@@ -91,62 +48,96 @@ fn disable_corner_rounding(window: &WebviewWindow) {
 #[cfg(not(windows))]
 fn disable_corner_rounding(_window: &WebviewWindow) {}
 
-#[tauri::command]
-pub fn get_appearance(appearance: State<'_, Appearance>) -> Appearance {
-    appearance.inner().clone()
+/// The strip is part of the desktop, not an app window: keep it out of Alt-Tab.
+#[cfg(windows)]
+fn hide_from_alt_tab(window: &WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(hwnd.0);
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
 }
 
-/// The panel's rect in CSS pixels, relative to the window's top-left corner.
+#[cfg(not(windows))]
+fn hide_from_alt_tab(_window: &WebviewWindow) {}
+
+/// Fits the strip to the right edge of a monitor's work area, full height.
+pub fn place_strip(window: &WebviewWindow, monitor: &Monitor) -> tauri::Result<()> {
+    let work_area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let width = (STRIP_WIDTH * scale).round() as u32;
+    let size = PhysicalSize::new(width, work_area.size.height);
+    let position = PhysicalPosition::new(
+        work_area.position.x + work_area.size.width as i32 - width as i32,
+        work_area.position.y,
+    );
+    if window.outer_size()? != size {
+        window.set_size(size)?;
+    }
+    if window.outer_position()? != position {
+        window.set_position(position)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
-pub struct PanelRect {
+pub struct HitRect {
     x: f64,
     y: f64,
     width: f64,
     height: f64,
 }
 
-impl PanelRect {
+impl HitRect {
     fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 }
 
-/// Click-through outside the panel. While running, a thread polls the cursor and lets the
-/// window take mouse input only while the cursor is over the panel. The window is touched
-/// only when the cursor crosses the panel's edge.
-pub struct PanelHitTest {
-    rect: Mutex<PanelRect>,
-    /// Bumped by every `start` and `stop`; a tracker thread exits once it no longer matches.
-    generation: AtomicU64,
+pub struct HitTest {
+    rects: Mutex<Vec<HitRect>>,
+    /// The last foreground window that wasn't Aside: where focus goes back on dismiss.
+    previous: AtomicIsize,
+    /// Whether the panel is open (summoned and not yet dismissed).
+    pub open: AtomicBool,
 }
 
-impl PanelHitTest {
+impl HitTest {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            rect: Mutex::new(PanelRect {
-                x: GUTTER,
-                y: GUTTER,
-                width: PANEL_WIDTH,
-                height: PANEL_MIN_HEIGHT,
-            }),
-            generation: AtomicU64::new(0),
+            rects: Mutex::new(Vec::new()),
+            previous: AtomicIsize::new(0),
+            open: AtomicBool::new(false),
         })
     }
 
-    /// Starts tracking for a freshly shown (and positioned) window, ending any earlier run.
-    pub fn start(self: &Arc<Self>, window: &WebviewWindow) -> tauri::Result<()> {
-        let origin = window.inner_position()?;
-        let scale = window.scale_factor()?;
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    /// Runs for the life of the app: the strip is always shown.
+    pub fn start(self: &Arc<Self>, window: &WebviewWindow) {
         let this = Arc::clone(self);
         let window = window.clone();
 
         thread::spawn(move || {
             let mut inside = None;
-            while this.generation.load(Ordering::SeqCst) == generation {
-                if let Some((x, y)) = cursor_position() {
-                    let rect = *this.rect.lock().unwrap();
-                    let now = rect.contains((x - origin.x) as f64 / scale, (y - origin.y) as f64 / scale);
+            loop {
+                if let Some(fg) = foreground_window() {
+                    if fg != 0 && !is_own_window(fg) {
+                        this.previous.store(fg, Ordering::SeqCst);
+                    }
+                }
+                if let (Some((x, y)), Ok(origin), Ok(scale)) =
+                    (cursor_position(), window.inner_position(), window.scale_factor())
+                {
+                    let (lx, ly) = ((x - origin.x) as f64 / scale, (y - origin.y) as f64 / scale);
+                    let now = this.rects.lock().unwrap().iter().any(|r| r.contains(lx, ly));
                     if inside != Some(now) {
                         inside = Some(now);
                         let _ = window.set_ignore_cursor_events(!now);
@@ -155,17 +146,66 @@ impl PanelHitTest {
                 thread::sleep(HIT_TEST_INTERVAL);
             }
         });
-        Ok(())
     }
 
-    pub fn stop(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
+    /// The app the user was in before summoning Aside (0 if unknown).
+    pub fn previous(&self) -> isize {
+        self.previous.load(Ordering::SeqCst)
+    }
+
+    /// Gives focus back to the app the user was in before summoning Aside.
+    pub fn restore_focus(&self) {
+        let previous = self.previous.load(Ordering::SeqCst);
+        if previous != 0 {
+            set_foreground_window(previous);
+        }
     }
 }
 
-/// Cursor position in physical screen pixels.
+/// Whether a window belongs to Aside itself (the strip, the capture overlay, Settings).
 #[cfg(windows)]
-fn cursor_position() -> Option<(i32, i32)> {
+fn is_own_window(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
+#[cfg(not(windows))]
+fn is_own_window(_hwnd: isize) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn foreground_window() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let hwnd = unsafe { GetForegroundWindow() };
+    Some(hwnd.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn foreground_window() -> Option<isize> {
+    None
+}
+
+#[cfg(windows)]
+fn set_foreground_window(hwnd: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    unsafe {
+        let _ = SetForegroundWindow(HWND(hwnd as *mut _));
+    }
+}
+
+#[cfg(not(windows))]
+fn set_foreground_window(_hwnd: isize) {}
+
+#[cfg(windows)]
+pub fn cursor_position() -> Option<(i32, i32)> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
@@ -175,19 +215,20 @@ fn cursor_position() -> Option<(i32, i32)> {
 }
 
 #[cfg(not(windows))]
-fn cursor_position() -> Option<(i32, i32)> {
+pub fn cursor_position() -> Option<(i32, i32)> {
     None
 }
 
-/// The frontend reports the panel's rect whenever it changes.
+/// The frontend reports where the orb and (when open) the panel are, in logical px.
 #[tauri::command]
-pub fn set_panel_rect(rect: PanelRect, hit_test: State<'_, Arc<PanelHitTest>>) {
-    *hit_test.rect.lock().unwrap() = rect;
+pub fn set_hit_rects(rects: Vec<HitRect>, hit_test: State<'_, Arc<HitTest>>) {
+    *hit_test.rects.lock().unwrap() = rects;
 }
 
-/// Hides the popup (after its close animation) and stops tracking the cursor.
+/// Called when the closing animation ends: the panel is gone and focus goes back to the user's app.
 #[tauri::command]
-pub fn hide_popup(window: WebviewWindow, hit_test: State<'_, Arc<PanelHitTest>>) -> Result<(), String> {
-    hit_test.stop();
-    window.hide().map_err(|err| err.to_string())
+pub fn dismiss(hit_test: State<'_, Arc<HitTest>>) {
+    if hit_test.open.swap(false, Ordering::SeqCst) {
+        hit_test.restore_focus();
+    }
 }

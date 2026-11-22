@@ -5,17 +5,14 @@ import { cn } from "@/lib/utils";
 import { iconSwap, reduced } from "@/lib/motion";
 import { IconButton } from "./IconButton";
 
-/** How long "Copied" and the check icon stay before reverting, in ms. */
 const COPIED_MS = 1500;
 
 type Props = {
-  /** "Copy answer" or "Copy code". */
   label: string;
   getText: () => string;
   className?: string;
 };
 
-/** Copies text, then crossfades the copy icon to a check and shows "Copied". */
 export function CopyButton({ label, getText, className }: Props) {
   const reduceMotion = useReducedMotion();
   const [copied, setCopied] = useState(false);

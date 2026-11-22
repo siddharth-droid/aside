@@ -1,174 +1,236 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import {
-  AnimatePresence,
-  LazyMotion,
-  animate,
-  domAnimation,
-  m,
-  useAnimationControls,
-  useMotionValue,
-  useMotionValueEvent,
-  useReducedMotion,
-  type AnimationPlaybackControls,
-} from "motion/react";
-import { Search, Settings, SquarePen } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LazyMotion, domAnimation, useReducedMotion } from "motion/react";
+import { ScanSearch, Settings, SquarePen } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Answer } from "@/components/popup/Answer";
 import { IconButton } from "@/components/popup/IconButton";
+import { Island, type Shape, type Visibility } from "@/components/popup/Island";
+import { AsideOrb } from "@/components/mascot";
+import { ACTION_LABEL, AnswerActions, ContextCard, ContextPreview, type Action, type Context } from "@/components/popup/Context";
 import { ScrollArea, scrollToEnd } from "@/components/popup/ScrollArea";
 import { StatusLine } from "@/components/popup/StatusLine";
 import * as motion from "@/lib/motion";
-import { sizeToken } from "@/lib/utils";
+import { ORB_MOOD, isMood, type Expression, type Mood } from "@/lib/face";
 
-// `status` is progress text (e.g. a web search) shown until the answer starts streaming.
-type Message = { role: "user" | "assistant" | "error"; text: string; status?: string };
-type Turn = { question: string; answer?: Message };
+type Message = { role: "user" | "assistant" | "error"; text: string; status?: string; context?: Context };
+type Turn = { question: string; context?: Context; answer?: Message };
 
 const TOOLTIP_DELAY_MS = 500;
+const BAR = 56;
+const PANEL_MAX = 480;
+const SLEEP_AFTER_MS = 25_000;
+const SURPRISE_SUMMONS = 3;
+const SURPRISE_WINDOW_MS = 20_000;
+const SURPRISE_MS = 1400;
+const WINCE_MS = 1100;
+
 
 function toTurns(messages: Message[]): Turn[] {
   const turns: Turn[] = [];
   for (const message of messages) {
-    if (message.role === "user") turns.push({ question: message.text });
+    if (message.role === "user") turns.push({ question: message.text, context: message.context });
     else if (turns.length) turns[turns.length - 1].answer = message;
   }
   return turns;
 }
 
-/** Reports the panel's rect to Rust, which lets clicks through the window everywhere else. */
-function usePanelRect(panelRef: RefObject<HTMLElement | null>) {
-  const sent = useRef("");
-  return (height: number) => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const rect = { x: panel.offsetLeft, y: panel.offsetTop, width: panel.offsetWidth, height: Math.ceil(height) };
-    const key = JSON.stringify(rect);
-    if (key === sent.current) return;
-    sent.current = key;
-    invoke("set_panel_rect", { rect });
-  };
+/** An answer ready to paste back: a reply wrapped in a single code block is unwrapped. */
+function plainAnswer(text: string) {
+  const fenced = text.trim().match(/^```[\w-]*\n([\s\S]*?)\n```$/);
+  return fenced ? fenced[1] : text.trim();
+}
+
+/** A captured region that arrives this soon before a summon belongs to that summon. */
+const CAPTURE_FRESH_MS = 4000;
+/** Dragging the orb further than this starts a capture instead of a click. */
+const DRAG_PX = 8;
+
+function useDarkLook() {
+  const read = () => document.documentElement.dataset.theme === "dark";
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setDark(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
+}
+
+/** Where the orb is docked: its centre, as a share of the screen height. */
+const ORB_Y = "30%";
+const ORB_SIZE = 64;
+
+/**
+ * Reports the clickable parts of the strip (elements marked `data-hit`: the orb, and the panel
+ * while it's shown) to Rust, which keeps everything else click-through. Measured 20 times a second,
+ * so animations are followed closely enough without a per-frame loop.
+ */
+function useHitRects() {
+  useEffect(() => {
+    let sent = "";
+    const id = window.setInterval(() => {
+      const rects = [...document.querySelectorAll("[data-hit]")]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 2 && r.height > 2)
+        .map((r) => ({ x: Math.floor(r.left) - 2, y: Math.floor(r.top) - 2, width: Math.ceil(r.width) + 4, height: Math.ceil(r.height) + 4 }));
+      const key = JSON.stringify(rects);
+      if (key === sent) return;
+      sent = key;
+      invoke("set_hit_rects", { rects });
+    }, 50);
+    return () => window.clearInterval(id);
+  }, []);
 }
 
 function App() {
-  const reduceMotion = useReducedMotion();
-  const panelRef = useRef<HTMLElement>(null);
+  const reduce = useReducedMotion() ?? false;
+  const dark = useDarkLook();
   const inputRef = useRef<HTMLInputElement>(null);
-  const seamRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
-  const hideRequest = useRef(0);
+  const capped = useRef(false);
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [contentHeight, setContentHeight] = useState(0);
+  const [moving, setMoving] = useState(false);
+  const [mood, setMood] = useState<Mood | null>(null);
+  const [sleepy, setSleepy] = useState(false);
+  const [surprised, setSurprised] = useState(false);
+  const [wincing, setWincing] = useState(false);
+  const summons = useRef<number[]>([]);
+  // What the user handed Aside for their next question, and when a capture last arrived.
+  const [context, setContext] = useState<Context | null>(null);
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  const captureAt = useRef(0);
+  const orbDrag = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+
+  const [vis, setVis] = useState<Visibility>("hidden");
+  const visRef = useRef(vis);
+  visRef.current = vis;
+  const reduceRef = useRef(reduce);
+  reduceRef.current = reduce;
+  const timer = useRef<number | undefined>(undefined);
 
   const turns = toTurns(messages);
-  const expanded = turns.length > 0;
-  const answered = messages.some((m) => m.role === "error" || (m.role === "assistant" && m.text));
-  const placeholder = answered ? "Ask a follow-up" : "Ask anything";
+  const last = messages[messages.length - 1];
+  const panelOpen = messages.some((m) => m.role === "error" || (m.role === "assistant" && m.text));
+  const thinking = streaming && !(last?.role === "assistant" && last.text);
+  const status = streaming && last?.role === "assistant" && !last.text ? last.status : undefined;
+  const shape: Shape = panelOpen || context ? "panel" : "pill";
+  const done = !streaming && last?.role === "assistant" && !!last.text;
+  const failed = !streaming && last?.role === "error";
+  const placeholder = context
+    ? context.kind === "text"
+      ? "Ask about the selection"
+      : "Ask about the capture"
+    : panelOpen
+      ? "Ask a follow-up"
+      : "Ask anything";
+  const errorCount = messages.filter((m) => m.role === "error").length;
+  const panelHeight = Math.min(BAR + contentHeight, PANEL_MAX);
 
-  // Open and close.
-  const controls = useAnimationControls();
-  const reduceRef = useRef(reduceMotion);
-  reduceRef.current = reduceMotion;
+  // Most urgent first: what it is doing now, then how it feels about the last thing that happened.
+  const expression: Expression =
+    surprised
+      ? "surprised"
+      : vis === "arriving"
+        ? "waking"
+        : thinking
+          ? status
+            ? "searching"
+            : "thinking"
+          : streaming
+            ? (mood ?? "neutral")
+            : sleepy
+              ? "sleepy"
+              : input.length > 0
+                ? "attentive"
+                : failed
+                  ? wincing
+                    ? "wince"
+                    : "concerned"
+                  : done
+                    ? mood && mood !== "neutral"
+                      ? mood
+                      : "pleased"
+                    : "neutral";
 
-  function playOpen() {
-    hideRequest.current++;
-    controls.stop();
-    if (reduceRef.current) {
-      controls.set({ opacity: 0, scale: 1, y: 0 });
-      controls.start({ opacity: 1, transition: motion.reduced });
-    } else {
-      controls.set(motion.openFrom);
-      controls.start({ opacity: 1, scale: 1, y: 0, transition: motion.open });
+  useHitRects();
+
+  function arrive() {
+    window.clearTimeout(timer.current);
+    const now = Date.now();
+    summons.current = [...summons.current.filter((t) => now - t < SURPRISE_WINDOW_MS), now];
+    if (summons.current.length >= SURPRISE_SUMMONS) {
+      summons.current = [];
+      setSurprised(true);
+      window.setTimeout(() => setSurprised(false), SURPRISE_MS);
     }
+    setVis("arriving");
     inputRef.current?.focus();
+    timer.current = window.setTimeout(
+      () => {
+        if (visRef.current === "arriving") setVis("open");
+      },
+      reduceRef.current ? motion.reducedMs : motion.arriveMs,
+    );
   }
 
-  async function playCloseThenHide() {
-    const request = ++hideRequest.current;
-    const transition = reduceRef.current ? motion.reduced : motion.close;
-    await Promise.race([
-      controls.start({ opacity: 0, transition }),
-      new Promise((resolve) => setTimeout(resolve, motion.closeMs)),
-    ]);
-    // Shown again while closing: stay open.
-    if (request === hideRequest.current) await invoke("hide_popup");
+  function close() {
+    if (visRef.current !== "open" && visRef.current !== "arriving") return;
+    window.clearTimeout(timer.current);
+    setVis("closing");
+    timer.current = window.setTimeout(
+      async () => {
+        if (visRef.current !== "closing") return;
+        await invoke("dismiss");
+        if (visRef.current === "closing") setVis("hidden");
+      },
+      reduceRef.current ? motion.reducedMs : motion.closeMs,
+    );
   }
 
-  // Height: a spring drives the panel (not the window) toward the content's natural height.
-  const reportRect = usePanelRect(panelRef);
-  const [compactHeight] = useState(() => sizeToken("--size-bar"));
-  const height = useMotionValue(compactHeight);
-  const heightAnimation = useRef<AnimationPlaybackControls | null>(null);
-  const targetHeight = useRef(compactHeight);
-  // Content taller than the panel's max: the answer area scrolls and follows new text.
-  const capped = useRef(false);
-  // Overflow stays locked while the height animates, so no scrollbar appears mid-animation.
-  const [resizing, setResizing] = useState(false);
-
-  function settleHeight() {
-    setResizing(false);
-    reportRect(targetHeight.current);
+  function reopen() {
+    window.clearTimeout(timer.current);
+    setVis("open");
+    getCurrentWindow()
+      .setFocus()
+      .catch(() => {})
+      .finally(() => inputRef.current?.focus());
   }
-
-  function setTargetHeight(target: number) {
-    if (target === targetHeight.current) return;
-    targetHeight.current = target;
-    heightAnimation.current?.stop();
-    if (reduceRef.current) {
-      height.jump(target);
-      settleHeight();
-      return;
-    }
-    setResizing(true);
-    // While growing, clicks must already reach the area the panel is growing into.
-    reportRect(Math.max(height.get(), target));
-    heightAnimation.current = animate(height, target, {
-      type: "spring",
-      ...motion.height,
-      onComplete: settleHeight,
-    });
-  }
-
-  // Below the max the content stays top-anchored, so a growing panel reveals it downward.
-  function followBottom() {
-    const scroll = scrollRef.current;
-    if (scroll && capped.current && stickToBottom.current) scrollToEnd(scroll);
-  }
-  useMotionValueEvent(height, "change", followBottom);
-
-  function measure() {
-    const content = contentRef.current;
-    const seam = seamRef.current;
-    const natural =
-      expanded && content && seam ? compactHeight + seam.offsetHeight + content.offsetHeight : compactHeight;
-    const max = sizeToken("--size-panel-max");
-    capped.current = natural > max;
-    setTargetHeight(Math.min(natural, max));
-    followBottom();
-  }
-
-  useLayoutEffect(() => {
-    measure();
-    if (!expanded) return;
-    const observer = new ResizeObserver(measure);
-    if (contentRef.current) observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, [expanded]);
 
   useEffect(() => {
     const unlisteners = [
-      listen("popup-shown", playOpen),
-      listen("popup-hide-request", playCloseThenHide),
-      listen<{ text: string }>("ai-chunk", (e) =>
+      listen<{ selection?: string | null } | null>("popup-shown", (e) => {
+        const selection = e.payload?.selection;
+        if (selection) setContext({ kind: "text", text: selection });
+        else if (Date.now() - captureAt.current > CAPTURE_FRESH_MS) setContext(null);
+        arrive();
+      }),
+      listen<{ thumb: string }>("capture-ready", (e) => {
+        captureAt.current = Date.now();
+        setContext({ kind: "image", thumb: e.payload.thumb });
+      }),
+      listen("popup-hide-request", () => (visRef.current === "closing" ? reopen() : close())),
+      listen<{ text: string }>("ai-chunk", (e) => {
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last?.role !== "assistant") return [...prev, { role: "assistant", text: e.payload.text }];
           return [...prev.slice(0, -1), { ...last, text: last.text + e.payload.text, status: undefined }];
+        });
+      }),
+      listen("ai-clear", () =>
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role !== "assistant") return prev;
+          return [...prev.slice(0, -1), { ...last, text: "" }];
         }),
       ),
       listen<{ text: string }>("ai-status", (e) =>
@@ -178,10 +240,12 @@ function App() {
           return [...prev.slice(0, -1), { ...last, status: e.payload.text }];
         }),
       ),
+      listen<{ mood: string }>("ai-mood", (e) => {
+        if (isMood(e.payload.mood)) setMood(e.payload.mood);
+      }),
       listen("ai-done", () => setStreaming(false)),
       listen<{ message: string }>("ai-error", (e) => {
         setMessages((prev) => {
-          // Drop a pending assistant message that only showed a status.
           const last = prev[prev.length - 1];
           const kept = last?.role === "assistant" && !last.text ? prev.slice(0, -1) : prev;
           return [...kept, { role: "error", text: e.payload.message }];
@@ -191,13 +255,14 @@ function App() {
     ];
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") playCloseThenHide();
+      if (e.key === "Escape") close();
     };
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
       unlisteners.forEach((p) => p.then((f) => f()));
       window.removeEventListener("keydown", onKeyDown);
+      window.clearTimeout(timer.current);
     };
   }, []);
 
@@ -205,19 +270,87 @@ function App() {
     if (!streaming) inputRef.current?.focus();
   }, [streaming]);
 
-  function send() {
+  useEffect(() => {
+    if (panelOpen) setInput("");
+  }, [panelOpen]);
+
+  // An error makes it wince once, then it stays concerned until something else happens.
+  useEffect(() => {
+    if (!errorCount) return;
+    setWincing(true);
+    const t = window.setTimeout(() => setWincing(false), WINCE_MS);
+    return () => window.clearTimeout(t);
+  }, [errorCount]);
+
+  // Left open with nothing happening, it dozes off; anything the user does wakes it.
+  useEffect(() => {
+    setSleepy(false);
+    if (vis !== "open" || streaming) return;
+    const t = window.setTimeout(() => setSleepy(true), SLEEP_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [vis, streaming, input, messages.length]);
+
+  function followBottom() {
+    const scroll = scrollRef.current;
+    if (scroll && capped.current && stickToBottom.current) scrollToEnd(scroll);
+  }
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const scroll = scrollRef.current;
+    if (!content || !scroll) return;
+    const measure = () => {
+      setContentHeight(content.offsetHeight);
+      capped.current = BAR + content.offsetHeight > PANEL_MAX;
+      followBottom();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, []);
+
+  /** Asks the typed question, or runs an action on the context (Enter with nothing typed explains it). */
+  function send(action?: Action) {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (streaming || (!text && !context)) return;
+    const act: Action | undefined = action ?? (!text && context ? "explain" : undefined);
+    const what = context?.kind === "image" ? "the capture" : "the selection";
+    const label = act ? `${ACTION_LABEL[act]} ${what}` : text;
     stickToBottom.current = true;
-    setMessages((prev) => [...prev, { role: "user", text }]);
-    setInput("");
+    setMessages((prev) => [...prev, { role: "user", text: label, context: context ?? undefined }]);
+    setMood(null);
+    if (panelOpen || context) setInput("");
     setStreaming(true);
-    invoke("ask", { text });
+    invoke("ask", {
+      text: act ? "" : text,
+      selection: context?.kind === "text" ? context.text : null,
+      action: act ?? null,
+      withImage: context?.kind === "image",
+    });
+    setContext(null);
+  }
+
+  const lastTurn = turns[turns.length - 1];
+  const lastAnswer = done && lastTurn?.answer?.role === "assistant" ? lastTurn.answer.text : null;
+  const canReplace = !!lastAnswer && lastTurn?.context?.kind === "text";
+
+  function copyAnswer() {
+    if (lastAnswer) navigator.clipboard.writeText(plainAnswer(lastAnswer)).catch(() => {});
+  }
+
+  /** Pastes the answer over the selection in the user's app, and closes. */
+  function replaceSelection() {
+    if (!canReplace || !lastAnswer) return;
+    invoke("replace_selection", { text: plainAnswer(lastAnswer) });
+    close();
   }
 
   function newChat() {
     invoke("new_chat");
     setMessages([]);
+    setContext(null);
+    setMood(null);
     inputRef.current?.focus();
   }
 
@@ -225,71 +358,142 @@ function App() {
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 1;
   }
 
+  const bar = (
+    <div className="flex h-full items-center gap-2 pr-3 pl-5">
+      <input
+        ref={inputRef}
+        value={input}
+        onChange={(e) => {
+          setInput(e.currentTarget.value);
+        }}
+        onKeyDown={(e) => {
+          const key = e.key.toLowerCase();
+          if (e.key === "Enter" && e.ctrlKey) {
+            e.preventDefault();
+            replaceSelection();
+          } else if (e.key === "Enter") {
+            send();
+          } else if (e.ctrlKey && !e.shiftKey && (key === "t" || key === "r") && contextRef.current?.kind === "text") {
+            e.preventDefault();
+            send(key === "t" ? "translate" : "rewrite");
+          } else if (e.ctrlKey && e.shiftKey && key === "c" && lastAnswer) {
+            e.preventDefault();
+            copyAnswer();
+          }
+        }}
+        disabled={streaming}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        autoFocus
+        className="h-full min-w-0 flex-1 bg-transparent text-input text-title caret-caret outline-none placeholder:text-muted disabled:text-muted"
+      />
+      <div className="flex gap-0.5">
+        <IconButton label="Capture part of the screen" onClick={() => invoke("start_capture")}>
+          <ScanSearch aria-hidden />
+        </IconButton>
+        <IconButton label="Settings" onClick={() => invoke("open_settings_window")}>
+          <Settings aria-hidden />
+        </IconButton>
+        <IconButton label="New chat" onClick={newChat} disabled={streaming}>
+          <SquarePen aria-hidden />
+        </IconButton>
+      </div>
+    </div>
+  );
+
+  const content = (
+    <ScrollArea viewportRef={scrollRef} locked={moving} onUserScroll={onUserScroll}>
+      <div ref={contentRef} aria-live="polite" className="island-content">
+        <div className="island-sheet">
+          {turns.map((turn, i) => (
+            <section key={i} className="mt-6 first:mt-0">
+              {turn.context && (
+                <div className="mb-2">
+                  <ContextPreview context={turn.context} lines={2} />
+                </div>
+              )}
+              <p className="line-clamp-2 text-meta text-muted">{turn.question}</p>
+              <div className="mt-2">
+                <TurnAnswer answer={turn.answer} complete={!streaming || i < turns.length - 1} />
+              </div>
+            </section>
+          ))}
+          {lastAnswer && <AnswerActions onCopy={copyAnswer} onReplace={canReplace ? replaceSelection : undefined} />}
+          {context && (
+            <ContextCard
+              context={context}
+              onAction={(action) => send(action)}
+              onRemove={() => {
+                setContext(null);
+                inputRef.current?.focus();
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </ScrollArea>
+  );
+
   return (
     <LazyMotion features={domAnimation} strict>
       <TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>
-        <m.main
-          ref={panelRef}
-          animate={controls}
-          style={{ height }}
-          className="m-gutter flex w-panel origin-top-right flex-col overflow-hidden rounded-window bg-glass-opaque text-body text-paper shadow-panel"
-        >
-          <div className="flex h-bar shrink-0 items-center gap-3 bg-haze px-4">
-            <Search aria-hidden className="size-icon shrink-0 text-graphite" />
-            <input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") send();
-              }}
-              disabled={streaming}
-              placeholder={placeholder}
-              aria-label={placeholder}
-              autoFocus
-              className="h-full min-w-0 flex-1 bg-transparent text-input text-paper caret-accent outline-none placeholder:text-graphite disabled:opacity-60"
-            />
-            <div className="flex gap-1">
-              <IconButton label="Settings" onClick={() => invoke("open_settings_window")}>
-                <Settings aria-hidden />
-              </IconButton>
-              <IconButton label="New chat" onClick={newChat} disabled={streaming}>
-                <SquarePen aria-hidden />
-              </IconButton>
-            </div>
-          </div>
-
-          {/* On New chat the conversation fades while the panel shrinks back to the bar. */}
-          <AnimatePresence initial={false}>
-            {expanded && (
-            <m.div
-              key="conversation"
-              exit={{ opacity: 0, transition: reduceMotion ? motion.reduced : motion.close }}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <div ref={seamRef} className="h-px shrink-0 bg-seam" />
-              <ScrollArea viewportRef={scrollRef} locked={resizing} onUserScroll={onUserScroll}>
-                <div ref={contentRef} aria-live="polite" className="px-4 pt-3 pb-4">
-                  {turns.map((turn, i) => (
-                    <m.section
-                      key={i}
-                      initial={reduceMotion ? { opacity: 0 } : motion.enterFrom}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={reduceMotion ? motion.reduced : motion.enter}
-                      className="mt-5 first:mt-0"
-                    >
-                      <p className="line-clamp-2 text-meta text-graphite">{turn.question}</p>
-                      <div className="mt-1">
-                        <TurnAnswer answer={turn.answer} complete={!streaming || i < turns.length - 1} />
-                      </div>
-                    </m.section>
-                  ))}
-                </div>
-              </ScrollArea>
-            </m.div>
-            )}
-          </AnimatePresence>
-        </m.main>
+        <Island
+          vis={vis}
+          shape={shape}
+          panelHeight={panelHeight}
+          panelRadius={dark ? 24 : 20}
+          errorKey={errorCount}
+          streaming={streaming}
+          reduce={reduce}
+          onMoving={setMoving}
+          bar={bar}
+          barInteractive={vis === "open"}
+          content={content}
+          caption={
+            status ? (
+              <p role="status" className="orb-caption">
+                {status}
+              </p>
+            ) : null
+          }
+        />
+        {/* Aside's home: docked half past the screen edge, out beside the panel when summoned. */}
+        <AsideOrb
+          placement="edge"
+          top={ORB_Y}
+          size={ORB_SIZE}
+          mood={vis === "hidden" ? "idle" : ORB_MOOD[expression]}
+          docked={vis === "hidden" || vis === "closing"}
+          look={dark ? "ink" : "paper"}
+          boxProps={{
+            "data-hit": true,
+            role: "button",
+            "aria-label": vis === "hidden" ? "Open Aside" : "Close Aside",
+            // Click summons or closes; dragging the orb away starts a capture (drag-to-ask).
+            onPointerDown: (e) => {
+              orbDrag.current = { x: e.clientX, y: e.clientY, dragged: false };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            },
+            onPointerMove: (e) => {
+              const drag = orbDrag.current;
+              if (!drag || drag.dragged) return;
+              if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > DRAG_PX) {
+                drag.dragged = true;
+                invoke("start_capture");
+              }
+            },
+            onPointerUp: () => {
+              const drag = orbDrag.current;
+              orbDrag.current = null;
+              if (drag?.dragged) return;
+              if (visRef.current === "hidden") invoke("summon_command");
+              else close();
+            },
+          }}
+        />
+        <p role="status" className="sr-only">
+          {thinking && !status ? "Thinking" : ""}
+        </p>
       </TooltipProvider>
     </LazyMotion>
   );
@@ -297,7 +501,7 @@ function App() {
 
 function TurnAnswer({ answer, complete }: { answer?: Message; complete: boolean }) {
   if (!answer) return null;
-  if (answer.role === "error") return <p className="text-body text-error">{answer.text}</p>;
+  if (answer.role === "error") return <p className="text-body text-danger">{answer.text}</p>;
   return (
     <>
       {answer.text && <Answer text={answer.text} complete={complete} />}

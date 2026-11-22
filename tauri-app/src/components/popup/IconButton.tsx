@@ -5,17 +5,14 @@ import { press, pressScale } from "@/lib/motion";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 type Props = {
-  /** Tooltip text and accessible name. */
   label: string;
   onClick: () => void;
   disabled?: boolean;
-  /** Keeps the tooltip open, e.g. to show "Copied". */
   tooltipOpen?: boolean;
   className?: string;
   children: ReactNode;
 };
 
-/** 28px icon button with a tooltip (left of the button, so it fits the 56px compact window). */
 export function IconButton({ label, onClick, disabled, tooltipOpen, className, children }: Props) {
   const reduceMotion = useReducedMotion();
   const [hovered, setHovered] = useState(false);
@@ -31,9 +28,11 @@ export function IconButton({ label, onClick, disabled, tooltipOpen, className, c
           whileTap={reduceMotion || disabled ? undefined : { scale: pressScale }}
           transition={press}
           className={cn(
-            "grid size-button shrink-0 place-items-center rounded-control text-graphite",
-            "hover:bg-haze active:bg-haze-strong disabled:opacity-60 disabled:hover:bg-transparent",
-            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+            "grid size-button shrink-0 place-items-center rounded-full text-muted",
+            "transition-colors duration-(--duration-fade) ease-(--ease-enter)",
+            "hover:bg-fill hover:text-title active:bg-fill-strong",
+            "disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted",
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-caret",
             "[&_svg]:size-icon",
             className,
           )}

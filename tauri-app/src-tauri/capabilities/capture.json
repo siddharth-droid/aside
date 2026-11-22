@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capture",
+  "description": "Capability for the full-screen capture overlay",
+  "windows": ["capture"],
+  "permissions": [
+    "core:default"
+  ]
+}

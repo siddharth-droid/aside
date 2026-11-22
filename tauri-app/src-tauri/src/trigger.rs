@@ -1,75 +1,57 @@
-//! System-wide trigger (modifiers + mouse button or key), implemented with low-level
-//! mouse and keyboard hooks on one dedicated thread. Also records a new trigger on request.
-//!
-//! The hooks only decide whether to swallow an event and post a message to the hook
-//! thread; the message loop then calls the `on_event` callback.
-
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyNameTextW, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU,
-    VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetKeyNameTextW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
+    KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-    HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_APP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT,
+    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+    WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
-use crate::settings::{is_modifier_vk, Input, Modifiers, MouseButton, Rejection, Trigger};
+use crate::settings::{Input, Modifiers, MouseButton, Rejection, Trigger, is_modifier_vk};
 
-/// What the listener reports to its callback.
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
-    /// The current trigger was pressed.
     Pressed,
-    /// Recording captured a valid combo. Recording has ended.
     Recorded(Trigger),
-    /// Recording captured an invalid combo. Recording continues.
     Rejected(Rejection),
-    /// Esc was pressed while recording. Recording has ended.
     Cancelled,
 }
 
-// Messages posted from the hooks to the hook thread.
 const WM_PRESSED: u32 = WM_APP + 1;
 const WM_RECORDED: u32 = WM_APP + 2;
 const WM_REJECTED: u32 = WM_APP + 3;
 const WM_CANCELLED: u32 = WM_APP + 4;
-/// Send the mask key so a swallowed Alt/Win combo doesn't open the menu bar or Start menu.
 const WM_MASK: u32 = WM_APP + 5;
 
-/// Unassigned virtual key, injected between a Win/Alt press and release (as AutoHotkey does).
 const MASK_VK: u16 = 0xE8;
 const LLMHF_INJECTED: u32 = 0x1;
 
 static RECORDING: AtomicBool = AtomicBool::new(false);
-/// Key whose auto-repeats and release are swallowed (0 = none).
 static HELD_KEY: AtomicU32 = AtomicU32::new(0);
-/// Mouse buttons whose release is swallowed (bit per `MouseButton`).
 static HELD_BUTTONS: AtomicU8 = AtomicU8::new(0);
 
 thread_local! {
-    /// The current trigger, shared with app state. Set on the hook thread only.
     static CURRENT: RefCell<Option<Arc<Mutex<Trigger>>>> = const { RefCell::new(None) };
 }
 
-/// A running listener. Call `stop` to remove the hooks and end its thread.
 pub struct Listener {
     thread_id: u32,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Listener {
-    /// The next press is captured as a new trigger instead of firing the current one.
     pub fn start_recording(&self) {
         RECORDING.store(true, Ordering::SeqCst);
     }
@@ -88,8 +70,6 @@ impl Listener {
     }
 }
 
-/// Starts both hooks on a dedicated thread. `trigger` is read at the moment of each press,
-/// so changes apply immediately. `on_event` runs on that thread, never inside a hook.
 pub fn start(
     trigger: Arc<Mutex<Trigger>>,
     on_event: impl Fn(Event) + Send + 'static,
@@ -99,7 +79,6 @@ pub fn start(
     let thread = thread::spawn(move || unsafe {
         CURRENT.with(|current| *current.borrow_mut() = Some(trigger));
 
-        // Make sure this thread has a message queue before anyone posts to it.
         let mut msg = MSG::default();
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
 
@@ -164,7 +143,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     unsafe {
         if code == HC_ACTION as i32 {
             let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-            if (info.flags & LLKHF_INJECTED).0 == 0 && handle_key(wparam.0 as u32, info.vkCode as u16) {
+            if (info.flags & LLKHF_INJECTED).0 == 0
+                && handle_key(wparam.0 as u32, info.vkCode as u16)
+            {
                 return LRESULT(1);
             }
         }
@@ -172,7 +153,6 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     }
 }
 
-/// Returns true to swallow the mouse event.
 fn handle_mouse(message: u32, info: &MSLLHOOKSTRUCT) -> bool {
     let side_button = || match (info.mouseData >> 16) as u16 {
         XBUTTON1 => Some(MouseButton::X1),
@@ -185,7 +165,6 @@ fn handle_mouse(message: u32, info: &MSLLHOOKSTRUCT) -> bool {
         WM_MBUTTONUP => button_up(MouseButton::Middle),
         WM_XBUTTONUP => side_button().is_some_and(button_up),
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
-            // Plain clicks pass through so the Settings window stays usable while recording.
             if RECORDING.load(Ordering::SeqCst) && current_modifiers().any() {
                 post(WM_REJECTED, 1, 0);
             }
@@ -216,14 +195,12 @@ fn button_up(button: MouseButton) -> bool {
     HELD_BUTTONS.fetch_and(!bit, Ordering::SeqCst) & bit != 0
 }
 
-/// Returns true to swallow the key event.
 fn handle_key(message: u32, vk: u16) -> bool {
     if is_modifier_vk(vk) {
         return false;
     }
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            // Auto-repeat of a key we already swallowed.
             if HELD_KEY.load(Ordering::SeqCst) == vk as u32 {
                 return true;
             }
@@ -260,7 +237,11 @@ fn record(trigger: Trigger) {
             mask_if_needed(&trigger);
             post(WM_RECORDED, 0, pack(&trigger) as isize);
         }
-        Err(rejection) => post(WM_REJECTED, (rejection == Rejection::ClickNotAllowed) as usize, 0),
+        Err(rejection) => post(
+            WM_REJECTED,
+            (rejection == Rejection::ClickNotAllowed) as usize,
+            0,
+        ),
     }
 }
 
@@ -296,7 +277,12 @@ fn current_modifiers() -> Modifiers {
 
 fn post(message: u32, wparam: usize, lparam: isize) {
     unsafe {
-        let _ = PostThreadMessageW(GetCurrentThreadId(), message, WPARAM(wparam), LPARAM(lparam));
+        let _ = PostThreadMessageW(
+            GetCurrentThreadId(),
+            message,
+            WPARAM(wparam),
+            LPARAM(lparam),
+        );
     }
 }
 
@@ -325,8 +311,6 @@ fn button_bit(button: MouseButton) -> u8 {
     }
 }
 
-/// Packs a trigger into 32 bits for a thread message: bits 0-15 vk or button,
-/// bit 16 set for a key, bits 17-20 Ctrl/Alt/Shift/Win.
 fn pack(trigger: &Trigger) -> u32 {
     let (value, is_key) = match trigger.input {
         Input::Mouse { button } => (button_bit(button) as u32, 0),
@@ -364,13 +348,11 @@ fn unpack(bits: u32) -> Trigger {
     }
 }
 
-/// Readable name of a virtual key, e.g. "K", "F5", "Page Down".
 pub fn key_name(vk: u16) -> String {
     match vk {
         0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
         0x70..=0x87 => format!("F{}", vk - 0x6F),
         _ => {
-            // Keys that share scan codes with the numpad need the extended bit.
             let extended = matches!(vk, 0x21..=0x28 | 0x2C..=0x2E | 0x5D | 0x6F | 0x90);
             let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
             let lparam = ((scan as i32) << 16) | if extended { 1 << 24 } else { 0 };

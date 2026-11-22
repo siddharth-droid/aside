@@ -1,12 +1,8 @@
-//! Gemini via the Interactions API, streamed over SSE, with Google Search grounding.
-//! Request and event shapes follow https://ai.google.dev/gemini-api/docs/google-search
-//! and https://ai.google.dev/gemini-api/docs/migrate-to-interactions.
-
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::sse::{error_message, SseReader};
+use super::sse::{SseReader, error_message};
 use super::{BoxFuture, Message, Provider, Role, SYSTEM_INSTRUCTION};
 
 const MODEL: &str = "gemini-3.8-flash";
@@ -27,7 +23,13 @@ impl Gemini {
         Self { client, api_key }
     }
 
-    async fn stream(&self, history: &[Message], on_chunk: &mut (dyn FnMut(&str) + Send)) -> Result<String, String> {
+    async fn stream(
+        &self,
+        history: &[Message],
+        system: &str,
+        search: bool,
+        on_chunk: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<String, String> {
         let input: Vec<Value> = history
             .iter()
             .map(|message| {
@@ -39,14 +41,16 @@ impl Gemini {
             })
             .collect();
 
-        let body = json!({
+        let mut body = json!({
             "model": MODEL,
             "input": input,
-            "system_instruction": SYSTEM_INSTRUCTION,
-            "tools": [{ "type": "google_search" }],
+            "system_instruction": system,
             "stream": true,
             "store": false,
         });
+        if search {
+            body["tools"] = json!([{ "type": "google_search" }]);
+        }
 
         let response = self
             .client
@@ -62,7 +66,10 @@ impl Gemini {
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
-            return Err(format!("Gemini API error ({status}): {}", error_message(&text)));
+            return Err(format!(
+                "Gemini API error ({status}): {}",
+                error_message(&text)
+            ));
         }
 
         let mut events = SseReader::new(response);
@@ -71,8 +78,8 @@ impl Gemini {
             if data == "[DONE]" {
                 break;
             }
-            let event: Value =
-                serde_json::from_str(&data).map_err(|_| "Gemini sent an unreadable stream event.".to_string())?;
+            let event: Value = serde_json::from_str(&data)
+                .map_err(|_| "Gemini sent an unreadable stream event.".to_string())?;
             match event["event_type"].as_str() {
                 Some("step.delta") => {
                     let delta = &event["delta"];
@@ -97,12 +104,34 @@ impl Gemini {
     }
 }
 
+impl Gemini {
+    async fn answer(
+        &self,
+        history: &[Message],
+        extra_system: &str,
+        on_chunk: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<String, String> {
+        let system = format!("{SYSTEM_INSTRUCTION}{extra_system}");
+        self.stream(history, &system, true, on_chunk).await
+    }
+
+    async fn complete_once(&self, system: &str, user: &str) -> Result<String, String> {
+        let history = [Message { role: Role::User, text: user.to_string(), image: None }];
+        self.stream(&history, system, false, &mut |_| {}).await
+    }
+}
+
 impl Provider for Gemini {
     fn stream_reply<'a>(
         &'a self,
         history: &'a [Message],
+        extra_system: &'a str,
         on_chunk: &'a mut (dyn FnMut(&str) + Send),
     ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(self.stream(history, on_chunk))
+        Box::pin(self.answer(history, extra_system, on_chunk))
+    }
+
+    fn complete<'a>(&'a self, system: &'a str, user: &'a str) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(self.complete_once(system, user))
     }
 }

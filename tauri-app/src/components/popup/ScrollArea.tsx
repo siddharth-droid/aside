@@ -1,13 +1,10 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { cn, sizeToken } from "@/lib/utils";
 
-/** How long the thumb stays after the user stops scrolling, in ms. */
 const SCROLL_HIDE_MS = 800;
 
-/** Positions set by `scrollToEnd`, so they are not mistaken for the user scrolling. */
 const autoScrolls = new WeakMap<HTMLElement, number>();
 
-/** Scrolls to the bottom without counting as a user scroll. */
 export function scrollToEnd(viewport: HTMLElement) {
   const end = viewport.scrollHeight - viewport.clientHeight;
   if (Math.abs(viewport.scrollTop - end) < 1) return;
@@ -17,15 +14,11 @@ export function scrollToEnd(viewport: HTMLElement) {
 
 type Props = {
   viewportRef: RefObject<HTMLDivElement | null>;
-  /** No scrolling or thumb, e.g. while the panel height animates. Programmatic scrolling still works. */
   locked: boolean;
-  /** Called when the user (not `scrollToEnd`) scrolls. */
   onUserScroll: (viewport: HTMLDivElement) => void;
   children: ReactNode;
 };
 
-/** A vertical scroll area with the native scrollbar hidden and a thin overlay thumb that
- *  shows only when the content overflows, while hovering, scrolling or dragging it. */
 export function ScrollArea({ viewportRef, locked, onUserScroll, children }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -35,7 +28,6 @@ export function ScrollArea({ viewportRef, locked, onUserScroll, children }: Prop
   const [scrolling, setScrolling] = useState(false);
   const [dragging, setDragging] = useState(false);
 
-  // Thumb size and position are written straight to the DOM; only visibility re-renders.
   function updateThumb() {
     const viewport = viewportRef.current;
     const track = trackRef.current;
@@ -128,7 +120,7 @@ export function ScrollArea({ viewportRef, locked, onUserScroll, children }: Prop
             available && (scrolling || dragging) && "opacity-100",
           )}
         >
-          <div className="h-full w-scrollbar rounded-full bg-graphite/50" />
+          <div className="h-full w-scrollbar rounded-full bg-muted/45" />
         </div>
       </div>
     </div>

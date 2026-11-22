@@ -1,6 +1,3 @@
-//! App settings (currently just the trigger), stored as settings.json in the app config folder,
-//! plus the Tauri commands the Settings window uses to show and record the trigger.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +32,6 @@ pub enum MouseButton {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Input {
     Mouse { button: MouseButton },
-    /// A Windows virtual-key code. Never a modifier key.
     Key { vk: u16 },
 }
 
@@ -59,7 +55,6 @@ impl Default for Trigger {
     }
 }
 
-/// Why a recorded combo was not accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rejection {
     NeedsModifier,
@@ -78,7 +73,6 @@ impl Rejection {
 }
 
 impl Trigger {
-    /// A key needs a modifier; the middle and side mouse buttons may be used alone.
     pub fn validate(&self) -> Result<(), Rejection> {
         match self.input {
             Input::Mouse { .. } => Ok(()),
@@ -88,26 +82,35 @@ impl Trigger {
         }
     }
 
-    /// Readable form, e.g. "Alt + Mouse 5".
     pub fn label(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         let m = self.modifiers;
-        for (on, name) in [(m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.win, "Win")] {
+        for (on, name) in [
+            (m.ctrl, "Ctrl"),
+            (m.alt, "Alt"),
+            (m.shift, "Shift"),
+            (m.win, "Win"),
+        ] {
             if on {
                 parts.push(name.into());
             }
         }
         parts.push(match self.input {
-            Input::Mouse { button: MouseButton::Middle } => "Middle click".into(),
-            Input::Mouse { button: MouseButton::X1 } => "Mouse 4".into(),
-            Input::Mouse { button: MouseButton::X2 } => "Mouse 5".into(),
+            Input::Mouse {
+                button: MouseButton::Middle,
+            } => "Middle click".into(),
+            Input::Mouse {
+                button: MouseButton::X1,
+            } => "Mouse 4".into(),
+            Input::Mouse {
+                button: MouseButton::X2,
+            } => "Mouse 5".into(),
             Input::Key { vk } => key_name(vk),
         });
         parts.join(" + ")
     }
 }
 
-/// Ctrl, Alt, Shift and Win keys (generic, left and right).
 pub fn is_modifier_vk(vk: u16) -> bool {
     matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
 }
@@ -122,42 +125,133 @@ fn key_name(vk: u16) -> String {
     format!("Key 0x{vk:02X}")
 }
 
+/// Which AI provider answers. `Auto` keeps the old behaviour: DeepSeek if it has a key, else Gemini.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderChoice {
+    #[default]
+    Auto,
+    Deepseek,
+    Gemini,
+}
+
+/// The OpenAI-compatible endpoint that answers questions about screen captures.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VisionSettings {
+    pub base_url: String,
+    pub model: String,
+}
+
+impl Default for VisionSettings {
+    fn default() -> Self {
+        Self {
+            base_url: crate::ai::vision::DEFAULT_BASE_URL.into(),
+            model: crate::ai::vision::DEFAULT_MODEL.into(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct SettingsFile {
     trigger: Trigger,
+    #[serde(default)]
+    provider: ProviderChoice,
+    #[serde(default)]
+    vision: VisionSettings,
 }
 
 pub struct SettingsState {
     path: Option<PathBuf>,
-    /// The current trigger. Shared with the trigger listener, which reads it on every press.
     pub trigger: Arc<Mutex<Trigger>>,
+    pub provider: Mutex<ProviderChoice>,
+    vision: Mutex<VisionSettings>,
 }
 
 impl SettingsState {
-    /// Reads settings.json, falling back to the default trigger if it is missing or invalid.
     pub fn load(app: &AppHandle) -> Self {
-        let path = app.path().app_config_dir().ok().map(|dir| dir.join("settings.json"));
-        let trigger = path
+        let path = app
+            .path()
+            .app_config_dir()
+            .ok()
+            .map(|dir| dir.join("settings.json"));
+        let file = path
             .as_ref()
             .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str::<SettingsFile>(&text).ok())
+            .and_then(|text| serde_json::from_str::<SettingsFile>(&text).ok());
+        let trigger = file
+            .as_ref()
             .map(|file| file.trigger)
             .filter(|trigger| trigger.validate().is_ok())
             .unwrap_or_default();
+        let provider = file.as_ref().map(|file| file.provider).unwrap_or_default();
+        let vision = file.map(|file| file.vision).unwrap_or_default();
         Self {
             path,
             trigger: Arc::new(Mutex::new(trigger)),
+            provider: Mutex::new(provider),
+            vision: Mutex::new(vision),
         }
     }
 
-    fn save(&self, trigger: Trigger) -> Result<(), String> {
-        let path = self.path.as_ref().ok_or("The app config folder could not be found.")?;
+    /// The vision endpoint's base URL and model.
+    pub fn vision(&self) -> (String, String) {
+        let vision = self.vision.lock().unwrap();
+        (vision.base_url.clone(), vision.model.clone())
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let path = self
+            .path
+            .as_ref()
+            .ok_or("The app config folder could not be found.")?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|err| format!("Couldn't save settings: {err}"))?;
         }
-        let text = serde_json::to_string_pretty(&SettingsFile { trigger }).map_err(|err| err.to_string())?;
+        let file = SettingsFile {
+            trigger: *self.trigger.lock().unwrap(),
+            provider: *self.provider.lock().unwrap(),
+            vision: self.vision.lock().unwrap().clone(),
+        };
+        let text = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
         std::fs::write(path, text).map_err(|err| format!("Couldn't save settings: {err}"))
     }
+}
+
+#[tauri::command]
+pub fn get_provider(state: State<'_, SettingsState>) -> ProviderChoice {
+    *state.provider.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn set_provider(
+    state: State<'_, SettingsState>,
+    provider: ProviderChoice,
+) -> Result<(), String> {
+    *state.provider.lock().unwrap() = provider;
+    state.save()
+}
+
+#[tauri::command]
+pub fn get_vision_settings(state: State<'_, SettingsState>) -> VisionSettings {
+    state.vision.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn set_vision_settings(
+    state: State<'_, SettingsState>,
+    base_url: String,
+    model: String,
+) -> Result<(), String> {
+    let base_url = base_url.trim();
+    let model = model.trim();
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return Err("Enter a URL starting with http:// or https://.".into());
+    }
+    if model.is_empty() {
+        return Err("Enter a model name.".into());
+    }
+    *state.vision.lock().unwrap() = VisionSettings { base_url: base_url.into(), model: model.into() };
+    state.save()
 }
 
 #[tauri::command]
@@ -190,7 +284,7 @@ mod recording_events {
     use serde::Serialize;
     use tauri::{AppHandle, Emitter, Manager};
 
-    use super::{SettingsState, SETTINGS_LABEL};
+    use super::{SETTINGS_LABEL, SettingsState};
     use crate::trigger::Event;
 
     #[derive(Clone, Serialize)]
@@ -204,13 +298,12 @@ mod recording_events {
         message: String,
     }
 
-    /// Applies, saves and reports the outcome of a recording to the Settings window.
     pub fn handle(app: &AppHandle, event: Event) {
         match event {
             Event::Recorded(trigger) => {
                 let state = app.state::<SettingsState>();
                 *state.trigger.lock().unwrap() = trigger;
-                let error = state.save(trigger).err();
+                let error = state.save().err();
                 let payload = RecordedPayload {
                     label: trigger.label(),
                     error,

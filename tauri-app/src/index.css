@@ -1,24 +1,38 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist/wght.css";
 
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
-/* Design tokens (docs/design.md). Motion tokens live in src/lib/motion.ts. */
 :root {
-  /* Set from Windows at startup (main.tsx); these are the spec's fallbacks. */
-  --accent-for-dark: #4cc2ff;
-  --accent-for-light: #005fb8;
-
-  --glass: rgba(243, 243, 246, 0.72);
-  --glass-opaque: #f3f3f6;
-  --haze: rgba(0, 0, 0, 0.04);
-  --haze-strong: rgba(0, 0, 0, 0.07);
-  --seam: rgba(0, 0, 0, 0.08);
-  --paper: #1c1c21;
-  --graphite: #5f5f69;
-  --error: #c42b1c;
-  --accent: var(--accent-for-light);
+  --surface: #f8f8f9;
+  --surface-sheen: transparent;
+  --sheet: rgba(255, 255, 255, 0.86);
+  --sheet-border: rgba(0, 0, 0, 0.06);
+  --raised: #ffffff;
+  --title: #1d1d1f;
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --line: rgba(0, 0, 0, 0.08);
+  --danger: #b8501c;
+  --danger-mark: #e46a2e;
+  --bar: #1d1d1f;
+  --caret: #1a7fd4;
+  --link: #1668b0;
+  --code-bg: #f3f3f5;
+  --code-edge: rgba(0, 0, 0, 0.04);
+  --fill: rgba(0, 0, 0, 0.045);
+  --fill-strong: rgba(0, 0, 0, 0.08);
+  --selection: rgba(26, 127, 212, 0.2);
+  --edge-inner: rgba(255, 255, 255, 0.7);
+  --edge-inner-top: transparent;
+  --edge-pulse: rgba(0, 0, 0, 0.06);
+  --ring-outer: rgba(0, 0, 0, 0.1);
+  --shadow-contact: rgba(0, 0, 0, 0.12);
+  --shadow-depth: rgba(0, 0, 0, 0.3);
+  --motion-edge: rgba(0, 0, 0, 0.18);
+  --motion-glow: rgba(0, 0, 0, 0.1);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -27,39 +41,68 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-paragraph: 10px;
-  --space-list-indent: 18px;
+  --space-list-indent: 16px;
 
   --size-bar: 56px;
   --size-panel-width: 420px;
   --size-panel-max: 480px;
-  /* Transparent space around the panel inside the popup window. */
+  --size-orb: 64px;
   --size-gutter: 16px;
-  --size-button: 28px;
+  --size-button: 30px;
   --size-icon: 16px;
-  --size-dot: 6px;
   --size-scrollbar: 4px;
   --size-scrollbar-min: 24px;
 
-  /* Panel surface; kept inside the gutter (2px + 4px offset + 8px blur < 16px). */
-  --elevation-panel: 0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14);
-
-  /* Overlay scrollbar fade: the spec's icon-swap duration and enter curve. */
   --duration-fade: 150ms;
-  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+:root[data-theme="dark"] {
+  --surface: #1b1b1e;
+  --surface-sheen: rgba(255, 255, 255, 0.045);
+  --sheet: transparent;
+  --sheet-border: transparent;
+  --raised: #26262a;
+  --title: #f4f4f5;
+  --ink: #d6d6da;
+  --muted: #8b8b92;
+  --line: rgba(255, 255, 255, 0.08);
+  --danger: #ff5a60;
+  --danger-mark: #ff5a60;
+  --bar: #e9f2ff;
+  --caret: #9fc8ff;
+  --link: #9fc8ff;
+  --code-bg: rgba(255, 255, 255, 0.05);
+  --code-edge: rgba(255, 255, 255, 0.06);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-strong: rgba(255, 255, 255, 0.1);
+  --selection: rgba(159, 200, 255, 0.28);
+  --edge-inner: rgba(255, 255, 255, 0.12);
+  --edge-inner-top: rgba(255, 255, 255, 0.1);
+  --edge-pulse: rgba(255, 255, 255, 0.08);
+  --ring-outer: rgba(0, 0, 0, 0.55);
+  --shadow-contact: rgba(0, 0, 0, 0.45);
+  --shadow-depth: rgba(0, 0, 0, 0.65);
+  --motion-edge: rgba(255, 255, 255, 0.18);
+  --motion-glow: rgba(255, 255, 255, 0.1);
+}
+
+:root {
+  --glass-opaque: #f3f3f6;
+  --haze: rgba(0, 0, 0, 0.04);
+  --seam: rgba(0, 0, 0, 0.08);
+  --paper: #1c1c21;
+  --error: #c42b1c;
+  --accent: #005fb8;
+}
 @media (prefers-color-scheme: dark) {
   :root {
-    --glass: rgba(32, 32, 36, 0.72);
     --glass-opaque: #202024;
     --haze: rgba(255, 255, 255, 0.06);
-    --haze-strong: rgba(255, 255, 255, 0.1);
     --seam: rgba(255, 255, 255, 0.08);
     --paper: #ececef;
-    --graphite: #9b9ba4;
     --error: #ff8a80;
-    --accent: var(--accent-for-dark);
-    --elevation-panel: 0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28);
+    --accent: #4cc2ff;
   }
 }
 
@@ -67,35 +110,43 @@
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
-  --color-glass: var(--glass);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-title: var(--title);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-danger: var(--danger);
+  --color-caret: var(--caret);
+  --color-link: var(--link);
+  --color-code: var(--code-bg);
+
   --color-glass-opaque: var(--glass-opaque);
   --color-haze: var(--haze);
-  --color-haze-strong: var(--haze-strong);
   --color-seam: var(--seam);
   --color-paper: var(--paper);
-  --color-graphite: var(--graphite);
   --color-error: var(--error);
   --color-accent: var(--accent);
 
-  /* 4px base: p-1 = --space-1 ... p-6 = --space-6. */
   --spacing: var(--space-1);
   --spacing-paragraph: var(--space-paragraph);
   --spacing-list-indent: var(--space-list-indent);
   --spacing-bar: var(--size-bar);
   --spacing-button: var(--size-button);
   --spacing-icon: var(--size-icon);
-  --spacing-dot: var(--size-dot);
   --spacing-panel: var(--size-panel-width);
-  --spacing-gutter: var(--size-gutter);
   --spacing-scrollbar: var(--size-scrollbar);
 
   --shadow-*: initial;
-  --shadow-panel: var(--elevation-panel);
+  --shadow-tip: 0 2px 6px -1px var(--shadow-contact), 0 0 0 1px var(--ring-outer);
 }
 
-/* Type and shape tokens, defined here under their spec names. */
 @theme {
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Geist Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-system: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
 
   --text-input: 15px;
@@ -107,35 +158,361 @@
   --text-heading--font-weight: 600;
   --text-meta: 12.5px;
   --text-meta--line-height: 18px;
+  --text-note: 12px;
+  --text-note--line-height: 16px;
   --text-code: 12.5px;
   --text-code--line-height: 19px;
 
   --radius-*: initial;
-  --radius-window: 8px;
-  --radius-control: 6px;
+  --radius-code: 10px;
+  --radius-sheet: 14px;
+  --radius-tip: 8px;
   --radius-small: 4px;
 }
 
 @layer base {
   * {
-    @apply border-seam;
+    @apply border-line;
   }
   html {
     @apply font-sans;
   }
   body {
-    @apply bg-glass-opaque text-body text-paper;
+    @apply bg-glass-opaque font-system text-body text-paper;
   }
-  /* The popup window is a transparent canvas; the panel inside it draws the surface. */
   :root[data-window="popup"] body {
-    @apply overflow-hidden bg-transparent;
+    @apply overflow-hidden bg-transparent font-sans text-ink antialiased;
+  }
+  :root[data-window="popup"] ::selection {
+    background: var(--selection);
+  }
+  :root:not([data-window="popup"]) * {
+    @apply border-seam;
   }
 }
 
-/* Native scrollbars are hidden; ScrollArea draws an overlay thumb instead. */
+/*
+ * The strip down the right edge: the orb docks at --home-orb-y (its centre); when summoned it
+ * floats 24px from the edge, and the panel opens to its left with its bar centred on the orb.
+ */
+:root {
+  --home-orb-y: 30vh;
+  --home-orb: 64px;
+  --home-orb-gap: 24px;
+  --home-panel-gap: 16px;
+}
+.island {
+  position: absolute;
+  top: calc(var(--home-orb-y) - var(--size-bar) / 2);
+  right: calc(var(--home-orb-gap) + var(--home-orb) + var(--home-panel-gap));
+  will-change: transform, width, height;
+}
+.aside-orb__box[data-hit] {
+  cursor: pointer;
+}
+.island-body,
+.island-inner,
+.island-pulse,
+.island-motion-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.island-body {
+  background:
+    linear-gradient(180deg, var(--surface-sheen), transparent 70px),
+    var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--edge-inner),
+    inset 0 1px 0 var(--edge-inner-top),
+    0 0 0 1px var(--ring-outer),
+    0 2px 6px -1px var(--shadow-contact),
+    0 16px 32px -16px var(--shadow-depth);
+  transition:
+    background-color 200ms ease,
+    box-shadow 200ms ease;
+}
+.island-inner {
+  overflow: hidden;
+  pointer-events: auto;
+}
+.island-pulse {
+  box-shadow: inset 0 0 0 1px var(--edge-pulse);
+  opacity: 0;
+}
+.island-motion-edge {
+  box-shadow:
+    0 0 0 1px var(--motion-edge),
+    0 0 12px var(--motion-glow);
+  opacity: 0;
+  transition: opacity 200ms ease 200ms;
+}
+.island[data-moving] .island-motion-edge {
+  opacity: 1;
+  transition-delay: 0ms;
+}
+
+.island-bar,
+.island-clip {
+  position: absolute;
+  right: 0;
+  width: var(--size-panel-width);
+}
+.island-bar {
+  top: 0;
+  height: var(--size-bar);
+}
+.island-clip {
+  top: var(--size-bar);
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  transition: opacity 180ms var(--ease);
+}
+.island-clip[data-open] {
+  opacity: 1;
+  transition-delay: 120ms;
+}
+.island[data-vis="closing"] .island-clip,
+.island[data-vis="closing"] .island-bar {
+  opacity: 0 !important;
+  transition: opacity 100ms var(--ease);
+  transition-delay: 0ms;
+}
+:root[data-theme="dark"] .island-clip[data-streaming] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+}
+.island-content {
+  padding: 2px 22px 22px;
+}
+:root[data-theme="light"] .island-content {
+  padding: 0 6px 6px;
+}
+:root[data-theme="light"] .island-sheet {
+  padding: 14px 16px 16px;
+  border: 1px solid var(--sheet-border);
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+}
+.done-note {
+  display: none;
+}
+:root[data-theme="light"] .done-note {
+  display: block;
+}
+
+.headline {
+  margin: 0 0 8px;
+  color: var(--title);
+  font: 700 17px/24px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+:root[data-theme="dark"] .headline {
+  font: 700 19px/26px var(--font-serif);
+  letter-spacing: -0.005em;
+}
+
+.w {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: word-in 220ms var(--ease) both;
+}
+@keyframes word-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+.presence {
+  position: absolute;
+  display: grid;
+  place-items: center;
+}
+.presence > * {
+  grid-area: 1 / 1;
+}
+.presence-body {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  transition:
+    opacity 100ms var(--ease),
+    scale 100ms var(--ease);
+}
+.presence-body > * {
+  grid-area: 1 / 1;
+}
+.presence-body[data-closing] {
+  opacity: 0;
+  scale: 0.4;
+}
+/* The Aside orb renders at a fixed size and is scaled to the slot from its centre. */
+.presence-orb {
+  display: block;
+  transform-origin: center;
+}
+/* The face sits on the orb, so it is light on both looks. */
+.presence-face {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: #fff;
+  filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.55));
+}
+.presence-face .eye-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.orb-caption {
+  position: absolute;
+  top: calc(var(--home-orb-y) + var(--size-bar) / 2 + 8px);
+  right: calc(var(--home-orb-gap) + var(--home-orb) + var(--home-panel-gap) + 4px);
+  max-width: 260px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: fade-in 180ms var(--ease) both;
+}
+
+:root[data-theming] .island *,
+:root[data-theming] .orb-caption {
+  transition:
+    color 200ms ease,
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease !important;
+}
+
+:root[data-reduce] .w {
+  animation: fade-in 100ms linear both;
+}
 @utility scrollbar-none {
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* ---------- Context (selection or capture) and answer actions ---------- */
+
+.context-card + section,
+.context-card + * {
+  margin-top: 20px;
+}
+.context-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  color: var(--ink);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta--line-height);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.context-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  border-radius: var(--radius-small);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--title);
+  font-size: var(--text-meta);
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease);
+}
+.chip:hover {
+  background: var(--fill-strong);
+}
+.chip:focus-visible {
+  outline: 2px solid var(--caret);
+  outline-offset: 1px;
+}
+.chip svg {
+  width: 14px;
+  height: 14px;
+}
+.chip kbd {
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+/* ---------- Capture overlay (drag-to-ask) ---------- */
+
+:root[data-window="capture"] body {
+  overflow: hidden;
+  background: transparent;
+}
+.capture {
+  position: fixed;
+  inset: 0;
+  cursor: crosshair;
+  background: rgba(10, 12, 16, 0.22);
+  user-select: none;
+}
+.capture[data-drawing],
+.capture:has(.capture-box) {
+  background: transparent;
+}
+.capture-box {
+  position: fixed;
+  /* Everything outside the box stays dimmed; the box itself is clear. */
+  box-shadow: 0 0 0 100vmax rgba(10, 12, 16, 0.22);
+}
+.capture-box i {
+  position: absolute;
+  width: var(--arm);
+  height: var(--arm);
+  border: 0 solid #fff1e4;
+  filter: drop-shadow(0 0 5px rgba(255, 186, 130, 0.9)) drop-shadow(0 0 12px rgba(255, 170, 110, 0.45));
+}
+.capture-box .tl { left: -2px; top: -2px; border-top-width: 3px; border-left-width: 3px; border-top-left-radius: 6px; }
+.capture-box .tr { right: -2px; top: -2px; border-top-width: 3px; border-right-width: 3px; border-top-right-radius: 6px; }
+.capture-box .bl { left: -2px; bottom: -2px; border-bottom-width: 3px; border-left-width: 3px; border-bottom-left-radius: 6px; }
+.capture-box .br { right: -2px; bottom: -2px; border-bottom-width: 3px; border-right-width: 3px; border-bottom-right-radius: 6px; }
+.capture-hint {
+  position: fixed;
+  top: 32px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(20, 21, 24, 0.82);
+  color: #f4f4f5;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  pointer-events: none;
 }

@@ -1,133 +1,227 @@
-# Design spec: AI assistant popup
+# Design spec: Aside popup ("Island")
 
-Follow this file for all UI work. If something here conflicts with a request, ask before changing it.
+Follow this file for all UI work. If something here conflicts with a request, ask before changing it. Settings is not covered; it keeps its own styling until it is restyled.
+
+Source of truth for values: the Island v2 playground (`tauri-app/playground-island.html`, `tauri-app/src/playground-island/`). Where this spec differs from the playground, the difference is a deliberate decision and is marked **(changed)**.
 
 ## Purpose
 
-A quick-answer popup summoned over whatever the user is doing. They ask, read, and dismiss. It should feel like a piece of Windows, not a chat app or a web page.
+A quick-answer popup summoned over whatever the user is doing. They ask, read, and dismiss. It should feel like one physical object: a drop that becomes the input, thinks as an orb, opens into the answer, and folds back into the orb when it leaves.
 
 ## Principles
 
-1. **Native first.** Real Windows glass (acrylic), the system font, the user's Windows accent colour, light/dark from the system.
-2. **Question and answer, nothing else.** No chat bubbles, no cards, no avatars, no header bar.
-3. **Grows from the corner.** Idle state is a single input bar. It grows downward as answers arrive. The input never moves.
-4. **Accent is rare.** Only links, text cursor, focus ring, and the searching dot use the accent.
-5. **Motion answers actions.** No ambient or decorative animation. Respect reduced motion.
+1. **One shape, many states.** Drop, orb, pill and panel are the same shape changing size. Nothing else appears or disappears around it.
+2. **The shape shows state, the face shows feeling. (changed)** The presence is the Aside orb (`docs/mascot.md`). Its mood says what it is doing (thinking, searching) and how it feels about the answer (a mood the model picks). Done is happy; error is one shake of the shape. **(changed)** The orb is the one place glow and colour light are allowed; nothing else glows.
+3. **Two looks, one motion.** The look follows the Windows app mode (Ink in dark, Paper in light). The motion is the same in both.
+4. **Readable first.** The answer leads with a bold headline, then calm body text, code and lists. Text never re-wraps while the shape moves.
+5. **Motion answers state.** Nothing moves without a reason. Reduced motion gets fades only. Nothing animates while hidden.
 
 ## Stack
 
-Tailwind CSS v4, shadcn/ui (only components actually used), Motion (`motion/react`, with LazyMotion + `domAnimation`), lucide-react icons, react-markdown + remark-gfm. Animate UI and React Bits pieces only where listed below. No other UI or animation libraries.
+Tailwind CSS v4, shadcn/ui (Tooltip only), Motion (`motion/react`, LazyMotion + `domAnimation`), lucide-react icons, react-markdown + remark-gfm. Fonts: Geist via `@fontsource-variable/geist` (bundled, never fetched); Georgia and Cascadia Mono from Windows. No other UI or animation libraries. Exception, Settings only: UI SDK (`@ui-sdk/react`, beta) for the AI provider Select, as a trial. Exception, mascot only: React Three Fiber (`@react-three/fiber`, on the existing `three`) for the Aside orb, specified in `docs/mascot.md`. It replaced the shader orb (ORB-06) as the popup's face on 21 Nov 2026.
 
-## Tokens
+## Looks and theme
 
-Define as CSS variables in one place and map them in Tailwind `@theme`. Never hardcode colours, sizes, or durations in components.
+- **Ink** in dark app mode, **Paper** in light app mode (`prefers-color-scheme`, which WebView2 takes from the Windows app mode).
+- A mode change switches the look live: colours and shadows cross-fade over 200ms (`ease`); geometry and state do not change.
+- The mode comes from the window's theme (Tauri's `theme()` and theme-changed event, which Windows reports from the app mode setting), with `prefers-color-scheme` as the fallback before it is known.
+- Each look is a token set. Components use tokens only; never hardcode colours, sizes or durations.
 
 ### Colour
 
-| Token | Dark | Light | Use |
+| Token | Ink (dark) | Paper (light) | Use |
 |---|---|---|---|
-| `--glass` | `rgba(32,32,36,0.72)` | `rgba(243,243,246,0.72)` | Tint over acrylic, window background |
-| `--haze` | `rgba(255,255,255,0.06)` | `rgba(0,0,0,0.04)` | Input bar fill, code blocks, button hover |
-| `--haze-strong` | `rgba(255,255,255,0.10)` | `rgba(0,0,0,0.07)` | Button pressed |
-| `--seam` | `rgba(255,255,255,0.08)` | `rgba(0,0,0,0.08)` | The one divider under the input, code block border |
-| `--paper` | `#ECECEF` | `#1C1C21` | Answer text |
-| `--graphite` | `#9B9BA4` | `#5F5F69` | Question text, status, icons, placeholder |
-| `--error` | `#FF8A80` | `#C42B1C` | Inline error text |
-| `--accent` | Windows accent colour (light variant) | Windows accent colour (dark variant) | Links, caret, focus ring, searching dot |
+| `--surface` | `#1b1b1e` with a top sheen `linear-gradient(180deg, rgba(255,255,255,0.045), transparent 70px)` | `#f8f8f9` | The shape's body |
+| `--sheet` | none | `rgba(255,255,255,0.86)`, border 1px `rgba(0,0,0,0.06)` | Paper's inner answer sheet |
+| `--title` | `#f4f4f5` | `#1d1d1f` | Headline, input text |
+| `--ink` | `#d6d6da` | `#1d1d1f` | Answer body |
+| `--muted` | `#8b8b92` | `#6e6e73` | Question line, placeholder **(changed for Paper from `#8a8a90`)**, list markers, Paper's done note **(changed from `#9a9aa0`)** |
+| `--danger` | `#ff5a60` | `#b8501c` **(changed from `#e46a2e` for text contrast)** | Error text |
+| `--danger-mark` | `#ff5a60` | `#e46a2e` | Unused since the error mark became a wince |
+| `--bar` | `#e9f2ff` | `#1d1d1f` | Unused since the face moved onto the orb (the face is always white) |
+| `--caret` | `#9fc8ff` | `#1a7fd4` | Caret, focus ring |
+| `--link` | `#9fc8ff` | `#1668b0` **(changed from `#1a7fd4` for text contrast)** | Links |
+| `--code-bg` | `rgba(255,255,255,0.05)` + inset 1px `rgba(255,255,255,0.06)` | `#f3f3f5` + inset 1px `rgba(0,0,0,0.04)` | Code blocks |
+| `--fill` | `rgba(255,255,255,0.06)` | `rgba(0,0,0,0.045)` | Icon button hover, inline code |
+| `--fill-strong` | `rgba(255,255,255,0.10)` | `rgba(0,0,0,0.08)` | Icon button pressed |
 
-- `--accent` is read from Windows in Rust and passed to the window. Fallback: `#4CC2FF` dark, `#005FB8` light.
-- Light/dark follows `prefers-color-scheme` (system theme).
-- If acrylic is unavailable, `--glass` becomes fully opaque: `#202024` dark, `#F3F3F6` light.
+### Edge and shadow **(changed: stronger, and sized to fit the window)**
+
+So the shape stands out over any desktop, light or dark:
+
+| Layer | Ink | Paper |
+|---|---|---|
+| Inner edge | inset 0 0 0 1px `rgba(255,255,255,0.12)` (was 0.07) and inset 0 1px 0 `rgba(255,255,255,0.10)` | inset 0 0 0 1px `rgba(255,255,255,0.7)` |
+| Outer ring | 0 0 0 1px `rgba(0,0,0,0.55)` | 0 0 0 1px `rgba(0,0,0,0.10)` (was an inset 0.05) |
+| Contact shadow | 0 2px 6px -1px `rgba(0,0,0,0.45)` | 0 2px 6px -1px `rgba(0,0,0,0.12)` |
+| Depth shadow | 0 16px 32px -16px `rgba(0,0,0,0.65)` | 0 16px 32px -16px `rgba(0,0,0,0.30)` |
+| Motion edge (only while the shape moves; fades out 200ms after it stops) | 0 0 0 1px `rgba(255,255,255,0.18)` and 0 0 12px `rgba(255,255,255,0.10)` | 0 0 0 1px `rgba(0,0,0,0.18)` and 0 0 12px `rgba(0,0,0,0.10)` |
+
+The depth shadow's reach is 0px above, 16px to the sides and 32px below the shape; the motion glow reaches 12px all round. That sets the window's gutter (see Window).
 
 ### Type
 
-One family: **Segoe UI Variable** (`"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`). Code: `"Cascadia Mono", Consolas, monospace`.
+| Token | Size / line height | Weight | Font | Use |
+|---|---|---|---|---|
+| `--text-input` | 15 / 22 | 400 | Geist | Input text, placeholder |
+| `--text-headline` (Ink) | 19 / 26, −0.005em | **700 (changed from 400)** | Georgia | First sentence of an answer |
+| `--text-headline` (Paper) | 17 / 24, −0.01em | **700 (changed from 600, 16.5/23)** | Geist | First sentence of an answer |
+| `--text-body` | 14 / 22 | 400 | Geist | Answer body, list items, error text |
+| `--text-heading` | 15 / 22 | 600 | Geist | Markdown headings inside an answer |
+| `--text-meta` | 12.5 / 18 | 400 | Geist | Question line, status caption, tooltips |
+| `--text-note` | 12 / 16 | 400 | Geist | Paper's done note |
+| `--text-code` | 12.5 / 19 | 400 | Cascadia Mono, Consolas | Inline and block code |
 
-| Token | Size / line height | Weight | Use |
-|---|---|---|---|
-| `--text-input` | 15px / 22px | 400 | Input text and placeholder |
-| `--text-body` | 14px / 22px | 400 | Answer body |
-| `--text-heading` | 15px / 22px | 600 | Headings inside answers (h1 to h3 all use this) |
-| `--text-meta` | 12.5px / 18px | 400 | Question line, status line, tooltips |
-| `--text-code` | 12.5px / 19px | 400 | Inline and block code |
+The headline is at least two weight steps above the body in both looks. Sentence case everywhere; no uppercase labels.
 
-No uppercase labels. Sentence case everywhere.
-
-### Spacing (4px base)
-
-`--space-1` 4px, `--space-2` 8px, `--space-3` 12px, `--space-4` 16px, `--space-5` 20px, `--space-6` 24px.
-
-- Window inner padding: 16px horizontal.
-- Input bar height: 56px total window height when compact.
-- Between question line and its answer: 4px. Between one answer and the next question: 20px.
-- Paragraph spacing in answers: 10px. List indent: 18px.
-
-### Shape
+## Geometry
 
 | Token | Value | Use |
 |---|---|---|
-| `--radius-window` | 8px | Window (matches Windows 11 flyouts) |
-| `--radius-control` | 6px | Icon buttons, code blocks |
-| `--radius-small` | 4px | Inline code |
+| `--panel-width` | 420px | Pill and panel width |
+| `--bar` | 56px | Pill height and the bar at the top of the panel |
+| `--panel-max` | 480px | Panel max height; then the answer area scrolls |
+| `--orb` | **64px (changed from 56)** | The thinking orb |
+| `--drop` | 12px | The drop's starting size |
+| `--presence` | 28px in the bar, **32px in the orb (changed)** | The Aside orb |
+| `--radius-panel` | Ink 24px, Paper 20px | Panel corners |
+| `--radius-code` | 10px | Code blocks |
+| `--radius-sheet` | 14px | Paper's sheet |
+| `--icon-button` | 30px round, 16px icon | Settings, New chat, copy |
 
-Shadow: rely on the native window shadow. No CSS shadows inside the window.
+**Corner radius** is derived from the size, never animated on its own: while the height is ≤ 56px the radius is `min(width, height) / 2` (drop, orb and pill are fully round); above that it goes from 28px to the look's panel radius over the next 64px of height: `28 + (panel − 28) × min(1, (height − 56) / 64)`.
 
-### Motion
+**Anchoring.** The shape is anchored at its top-right corner, 16px from the top-right of the work area. Width grows to the left, height grows down.
+
+**Content layout.** The answer is laid out once at the full 420px width, pinned to the shape's right edge, inside a clip. The morph only reveals it; it never re-wraps mid-motion. Ink content padding 2px 22px 22px; Paper content padding 0 6px 6px with the sheet (padding 14px 16px 16px) inside.
+
+**Bar layout.** Presence at left 14px, top 14px. Input text from 54px to the icon buttons. Settings and New chat sit at the right of the bar **(kept from the app; the playground had none)**. Bar contents fade with width: opacity 0 at a width of 100px, 1 at 180px, so the orb shows only the presence.
+
+## Window **(changed)**
+
+- Transparent, frameless, no native shadow, no window rounding, click-through everywhere except over the shape (the existing cursor tracker).
+- **Size 452 × 536** (was 452 × 512): 16px gutter top, left and right, **40px at the bottom**. The new depth shadow reaches 32px below the shape; at 480px panel height it would be clipped by a 16px gutter. Sides fit (16px reach) and the top fits (0px reach). The motion glow (12px) fits everywhere.
+- The drop happens inside this window (see Arriving); no part of it needs more room.
+- **Placement:** on show, the window goes to the top-right of the work area of **the monitor under the cursor** (was always the primary monitor): window right edge on the work area's right edge, window top on the work area's top, so the shape's corner is 16px in.
+- The panel rect reported for click-through is the shape's current bounds, including the 64px orb.
+
+## States
+
+| State | Shape | Bar | Presence | Content |
+|---|---|---|---|---|
+| hidden | none (window hidden) | – | – | – |
+| arriving | drop → 64px orb → 420 × 56 pill | fades in with width | face waking (lids low) | hidden |
+| idle | 420 × 56 pill | caret + "Ask anything" (or "Ask a follow-up" after an answer) | face neutral, glancing; sleepy after 25s untouched | hidden |
+| typing | pill | typed text + caret | face attentive (looks at the text); orb surges on each typed character | hidden |
+| thinking (first question) | 64px orb, breathing | hidden (width) | face thinking (gaze drifts up-left); orb in its thinking state | hidden |
+| thinking (follow-up, panel already open) **(decided)** | stays the panel | "Ask a follow-up", disabled | face thinking in the bar's 28px presence | conversation stays; new question line appears |
+| searching (a thinking sub-state) **(decided)** | orb (or panel on a follow-up) | as thinking | face searching (eyes sweep left–right) | caption "Searching for "{query}"" in `--text-meta` `--muted`, right-aligned under the orb, one line, max 260px with ellipsis; on a follow-up it is the status line under the new question |
+| streaming | panel, height follows content up to 480px | "Ask a follow-up", input disabled | face shows the reply's mood; orb speaking, tinted by the mood, surging on each token | answer arrives word by word |
+| done | panel | "Ask a follow-up", input enabled | the reply's mood, or pleased (happy arcs, a nod) if it was neutral | full answer; Paper adds the done note |
+| error | panel | "Ask a follow-up" | wince (> <) for 1.1s, then concerned | error text where the answer would be |
+| closing | panel/pill → 64px orb → evaporates | fades | orb shrinks and fades | fades |
+
+The shape opens into the panel when the first token, search status or error of the *first* question arrives; until then a first question waits in the orb.
+
+## Motion
+
+All values are Motion springs or tweens. One set for both looks **(changed: Paper's tweens are dropped)**.
 
 | Token | Value | Use |
 |---|---|---|
-| Open | spring, stiffness 420, damping 32; from scale 0.96, opacity 0, y -6; origin top right | Popup shows |
-| Close | 120ms, `cubic-bezier(0.16,1,0.3,1)`, opacity to 0 | Popup hides (then window hides); conversation fades on New chat |
-| Height | spring, stiffness 300, damping 34 | Window grows/shrinks with content |
-| Enter | 160ms, `cubic-bezier(0.16,1,0.3,1)`, opacity 0 to 1, y 6px to 0 | New question + answer block |
-| Press | 100ms, scale 0.96 | Icon buttons |
-| Icon swap | 150ms crossfade | Copy icon to check icon |
+| `pill` | spring stiffness 260, damping 24, mass 1 | Every width and height change |
+| `soft` | spring stiffness 260, damping 26 | Squash release |
+| `snappy` | spring stiffness 420, damping 30 | Closing back into the orb (Liquid Voice's snappy spring) |
+| `ease` | `cubic-bezier(0.22, 1, 0.36, 1)` | Fades, the drop, word arrival, tick |
+| `breathe` | 1.6s per half cycle, `cubic-bezier(0.37, 0, 0.63, 1)`, mirrored, infinite | Orb scale while thinking |
 
-Streaming text is not animated. Reduced motion: no scale or translate anywhere; opacity-only transitions at 100ms; height changes snap.
+### Jelly
 
-## Window
+While the width moves, the shape trades height for width: `squash = clamp(widthVelocity / 5200, −0.14, 0.14)`; drawn width = width × (1 + squash × 0.25); drawn height = height × (1 − squash).
 
-- Width 420px fixed. Height follows content: 56px compact, up to 480px, then the answer area scrolls.
-- Top edge and right edge stay anchored (16px from top-right of work area); it grows downward only.
-- Frameless, transparent, acrylic backdrop with `--glass` tint, 8px corners, native shadow.
-- New chat returns to compact height.
+### Arriving **(changed: a short drop in the corner, no flight from the cursor)**
 
-## Layout
+1. 0–320ms (`ease`): a 12px drop appears with its centre 26px above the orb's resting centre (its top 16px below the window top) and grows to the 64px orb while falling into place.
+2. 320–420ms: the orb rests. The motion edge is on during 1–2.
+3. From 420ms: width springs 64 → 420 and height 64 → 56 (`pill`, with jelly). The bar fades in with width.
+4. The state becomes idle at 1150ms.
 
-Compact (idle, no messages): a single 56px bar with search icon, input ("Ask anything"), Settings icon, New chat icon.
+The input is focused at the start of arriving so typing can begin at once.
 
-Expanded: the same input bar on top (placeholder "Ask a follow-up"), one `--seam` line under it, then the conversation: each question as a muted line, its answer below, copy button at the answer's bottom-right on hover, and the status line ("Searching for ...") while searching.
+### Thinking
 
-Everything left-aligned. Newest at the bottom; auto-scroll to bottom while streaming unless the user has scrolled up.
+- Size: width and height spring to 64 (`pill`).
+- Breathing: scale 1 ↔ 1.06 (`breathe`) **plus (changed) the inner edge's opacity 0.12 ↔ 0.20 on the same cycle**, so the orb looks alive without moving more.
+
+### Streaming
+
+- Width 420; height = min(56 + content height, 480) (`pill`), retargeting as content grows.
+- Ink only: while streaming, the answer area's bottom 26px fades out (mask `linear-gradient(to bottom, #000 calc(100% − 26px), transparent)`).
+- Content fades in over 180ms (`ease`), 120ms after the panel starts opening.
+
+### Word arrival (both looks)
+
+Each word (or token) mounts once: opacity 0 → 1 and blur 4px → 0 over 220ms (`ease`). Words are inline-blocks that keep their trailing space so text never reflows. Paper's 45ms list-row stagger is dropped **(changed)**.
+
+### Presence: the Aside orb **(changed: replaces the shader orb and its face, 21 Nov 2026)**
+
+Code: `src/components/popup/Presence.tsx`, using `src/components/mascot` (spec: `docs/mascot.md`).
+
+- Rendered at 32px and scaled with the presence slot (8px drop → 32px orb → 28px bar), so the canvas never resizes mid-animation. It follows the look (Paper/Ink).
+- It stays mounted so the shader compiles at startup, not on the first summon. It stops rendering while the window is hidden.
+- **Moods (picked by the model):** the reply starts with a hidden `[mood:x]` tag. Rust strips it from the stream and the stored history (`src-tauri/src/ai/mood.rs`) and emits `ai-mood`.
+- The popup's expressions (`src/lib/face.ts`, priority as before: surprised, waking, thinking/searching, streaming mood, sleepy, attentive, error, done mood, neutral) map onto the orb's moods:
+
+| Expression | Orb mood |
+|---|---|
+| neutral, waking, attentive, sleepy | idle (eyes drift toward the cursor, occasional blink) |
+| thinking, searching | thinking |
+| happy, pleased, amused | happy |
+| curious, surprised | curious |
+| unsure, concerned, annoyed, wince | idle for now: the orb has no negative mood yet; the shape's shake carries the error |
+
+### Context, actions and capture **(new, 21 Nov 2026; PRODUCT.md v1 items 2 to 4)**
+
+Code: `src/components/popup/Context.tsx`, `src/Capture.tsx`, `src-tauri/src/selection.rs`, `src-tauri/src/capture.rs`.
+
+- **Context card:** when the user summons with text selected, or after a capture, the panel opens with a card at the bottom of the sheet: a label ("Your selection" / "Your capture"), the excerpt (3 lines, `--text-meta`, a 2px `--line` rule on the left) or the thumbnail (max 160px tall), and an × that drops it. The placeholder becomes "Ask about the selection" / "Ask about the capture".
+- **Actions (chips):** Explain (Enter with nothing typed), Translate (Ctrl T), Rewrite (Ctrl R); a capture offers Explain only. Then "or type a question" in `--muted`. Chips: 28px tall, fully rounded, `--fill` (hover `--fill-strong`), `--title` text, the key in `--muted` 11px.
+- **Asked turns** show the excerpt (2 lines) or thumbnail above the question label; the label is the question, or "Explain the selection" and so on.
+- **Answer actions:** under the latest finished answer: Copy (Ctrl Shift C), and Replace selection (Ctrl Enter) when the question came from a selection. Replace pastes into the user's app and closes the panel. These replace the old "Answered · ready for a follow-up" note.
+- **Capture:** dragging the orb more than 8px, or the bar's Capture button, opens a full-screen overlay: a 22% dim, a crosshair, and the hint "Drag over what you want to ask about · Esc to cancel" in a dark pill at the top. While drawing, the box is clear (everything else stays dimmed) and framed by the screenshot brackets from `docs/mascot.md` (3px). Esc, a click, or a box under 8px cancels.
+
+### Error
+
+The shape shakes once: x 0, −3, 3, −2, 2, 0 over 360ms. Error text in `--danger`.
+
+### Closing (Esc, trigger, clicking elsewhere) **(changed: 400ms in total, was 760ms)**
+
+1. 0–100ms: content and bar fade (`ease`); the orb scales to 0.4 and fades over 100ms (`ease`).
+2. From 30ms: height and width spring to the 64px orb (`snappy`).
+3. 250–400ms: the orb scales to 0.6 and fades out over 150ms (`ease`, an ease-out) **(changed from ease-in)**.
+4. At 400ms the window hides and all animation stops.
+
+**Interrupt:** a trigger press during closing cancels it and reopens at once: the hide is cancelled, the window is focused, opacity and scale return to 1 and the shape springs (`pill`) back to what it was before closing (the panel if there is a conversation, otherwise the pill), with the input focused. No drop is replayed.
+
+New chat keeps the popup open (it never closes it): content fades, and the panel springs back to the 420 × 56 pill.
+
+## Reduced motion
+
+- No drop, no springs, no jelly, no shake, no breathing, no gaze drift, no blink.
+- Arriving: the pill fades in over 120ms. Closing: fades out over 120ms, then hides.
+- Size changes jump. Words fade in over 100ms (linear). The orb holds still (no breathing, swirl or bob).
+- Expressions still change, but instantly: no springs, blinks, glances, gaze drift or body reactions.
 
 ## Components
 
-### Input bar
-- Search icon (lucide `Search`, 16px, `--graphite`), text input, then icon buttons: Settings, New chat.
-- No visible box: the bar is the top of the window. Caret colour `--accent`.
-- Enter sends. Esc hides the popup. Disabled while an answer streams (placeholder stays, opacity 0.6).
-
-### Icon button
-- 28px square hit area, 16px icon, `--graphite`. Hover: `--haze` fill. Pressed: `--haze-strong` + Press motion.
-- Tooltip (shadcn Tooltip) after 500ms, `--text-meta`.
-- Focus: 2px `--accent` ring, 2px offset.
-
-### Question line
-- The user's question, `--text-meta`, `--graphite`, max 2 lines then ellipsis.
-
-### Answer
-- Markdown via react-markdown + remark-gfm, styled with tokens only.
-- Links: `--accent`, underline, open in default browser (existing behaviour).
-- Code block: `--haze` fill, `--seam` 1px border, `--radius-control`, 12px padding, horizontal scroll, copy button top-right on hover.
-- Tables: `--seam` row lines, no outer border, `--text-meta` header in `--graphite`.
-- Copy answer button bottom-right of the answer, visible on hover or keyboard focus.
-
-### Status line (searching)
-- 6px `--accent` dot with a gentle opacity pulse (1.2s; static under reduced motion) + text using React Bits Shiny Text in `--graphite`.
-- Replaced by the answer when text starts.
-
-### Error line
-- `--text-body`, `--error`, inline where the answer would be. No icon, no box.
+- **Icon button:** 30px round, 16px lucide icon, `--muted`; hover `--fill` and `--title`; pressed `--fill-strong` and scale 0.96 (100ms); focus 2px `--caret` ring, 2px offset; tooltip (shadcn) to the left after 500ms.
+- **Question line:** `--text-meta`, `--muted`, at most two lines, then an ellipsis.
+- **Headline:** the first sentence of the first paragraph (up to the first `.`, `!` or `?` followed by a space or the end). If the answer starts with code, a list or a heading, there is no headline. While streaming, an unfinished first sentence is already shown as the headline (so words never jump from body to headline); if it grows past 160 characters without ending, it becomes body text instead.
+- **Body:** paragraphs 10px apart; lists indented 16px with 4px `--muted` dots; markdown headings use `--text-heading`; links `--link`, underlined.
+- **Code block:** `--code-bg`, `--radius-code`, padding 10px 12px, horizontal scroll, copy button top-right on hover or focus.
+- **Copy answer:** bottom-right of an answer, on hover or keyboard focus, once complete.
+- **Overflow:** past 480px the answer area scrolls with the overlay scroll thumb already in the app (hidden native scrollbar, thin thumb on hover or scroll), locked while the height animates.
+- **Paper done note:** "Answered · ready for a follow-up" in `--text-note`, `--muted`, 12px above the end of the sheet.
 
 ## Copy
 
@@ -135,7 +229,9 @@ Everything left-aligned. Newest at the bottom; auto-scroll to bottom while strea
 |---|---|
 | Input placeholder, empty | Ask anything |
 | Input placeholder, after first answer | Ask a follow-up |
-| Searching | Searching for "{query}" |
+| Searching caption | Searching for "{query}" |
+| Thinking (screen readers only) | Thinking |
+| Done note (Paper) | Answered · ready for a follow-up |
 | Copy answer, tooltip / after click | Copy answer / Copied |
 | Copy code, tooltip / after click | Copy code / Copied |
 | New chat tooltip | New chat |
@@ -148,16 +244,20 @@ Rules: sentence case, no exclamation marks, no apologies, errors say what happen
 
 ## Accessibility
 
-- Text contrast at least 4.5:1 against `--glass` over both a white and a black wallpaper. If it fails, raise the tint opacity, never lower text contrast.
-- Full keyboard use: Tab order is input, Settings, New chat, then answer copy buttons.
-- Visible focus ring on every interactive element.
-- Icon buttons have `aria-label` matching their tooltip.
-- Answer area is an `aria-live="polite"` region; status line announces "Searching for {query}".
+- Text contrast at least 4.5:1 on its surface in both looks. Computed: Ink muted 5.1:1, body 11.9:1, danger 5.6:1, link 10.0:1; Paper muted 5.1:1 on the sheet and 4.8:1 on the surface, danger 5.0:1, link 5.8:1. Paper's danger, link, placeholder and note colours were darkened from the playground (3.3, 4.2, 3.2 and 2.8:1) to meet this.
+- Full keyboard use: Tab order is input, Settings, New chat, then copy buttons; visible focus on every control.
+- Icon buttons have an `aria-label` matching their tooltip.
+- The answer area is `aria-live="polite"`; "Thinking" and the searching caption are `role="status"`.
+- The presence (the orb) is `aria-hidden`; every state it shows is also stated in text or to screen readers.
 
 ## Don't
 
-- Chat bubbles, avatars, cards, gradients, glow, background effects.
-- Accent on anything not listed in Principles.
-- New colours, sizes, or durations outside the tokens.
-- Uppercase labels, emoji in UI, "→" on buttons.
-- Animating streamed text or using ambient animation.
+- Glow, gradient light, edge rings of colour, purple-blue gradients, `backdrop-filter` (the orb excepted).
+- Chat bubbles, avatars, cards, badges, sparkle icons, emoji.
+- A second shape, or anything that appears outside the one shape (except the searching caption).
+- New colours, sizes or durations outside the tokens.
+- Animating while hidden; motion without a state behind it.
+
+## Credits
+
+The motion language (the springs, the `[0.22, 1, 0.36, 1]` ease, the jelly, the centre-weighted waveform, bars gathering on close, the drawn tick) and both palettes come from Pin UI's Liquid Voice, Reader Card and Search Card components (https://www.pinui.xyz, https://github.com/shadcn-labs/Pin-UI), which its README states are MIT licensed. The Pin UI name, logo and demo media are not used. The eyes come from the round 2 Face concept; the moods and event reactions were inspired by companion characters such as Grok's companions and Verity, without using either one's design. The Aside orb is original work (docs/mascot.md); the earlier shader orb (ORB-06 from shadercn) is no longer used.

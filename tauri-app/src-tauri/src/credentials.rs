@@ -1,16 +1,20 @@
-//! The DeepSeek and Tavily API keys, stored as generic credentials in Windows Credential Manager.
-//! The keys never leave Rust: commands only report whether a key is saved, and error
-//! messages never include it.
-
 const DEEPSEEK_TARGET: &str = "com.sidha.aside/deepseek_api_key";
 const TAVILY_TARGET: &str = "com.sidha.aside/tavily_api_key";
+const GEMINI_TARGET: &str = "com.sidha.aside/gemini_api_key";
+const VISION_TARGET: &str = "com.sidha.aside/vision_api_key";
 
-/// The saved DeepSeek key, if any. Read errors count as "no key".
 pub fn read_deepseek_key() -> Option<String> {
     platform::read(DEEPSEEK_TARGET).ok().flatten()
 }
 
-/// The saved Tavily key, if any. Read errors count as "no key".
+pub fn read_gemini_key() -> Option<String> {
+    platform::read(GEMINI_TARGET).ok().flatten()
+}
+
+pub fn read_vision_key() -> Option<String> {
+    platform::read(VISION_TARGET).ok().flatten()
+}
+
 pub fn read_tavily_key() -> Option<String> {
     platform::read(TAVILY_TARGET).ok().flatten()
 }
@@ -39,6 +43,36 @@ pub fn remove_deepseek_key() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_gemini_key_status() -> Result<bool, String> {
+    platform::read(GEMINI_TARGET).map(|key| key.is_some())
+}
+
+#[tauri::command]
+pub fn save_gemini_key(key: String) -> Result<(), String> {
+    save(GEMINI_TARGET, &key)
+}
+
+#[tauri::command]
+pub fn remove_gemini_key() -> Result<(), String> {
+    platform::delete(GEMINI_TARGET)
+}
+
+#[tauri::command]
+pub fn get_vision_key_status() -> Result<bool, String> {
+    platform::read(VISION_TARGET).map(|key| key.is_some())
+}
+
+#[tauri::command]
+pub fn save_vision_key(key: String) -> Result<(), String> {
+    save(VISION_TARGET, &key)
+}
+
+#[tauri::command]
+pub fn remove_vision_key() -> Result<(), String> {
+    platform::delete(VISION_TARGET)
+}
+
+#[tauri::command]
 pub fn get_tavily_key_status() -> Result<bool, String> {
     platform::read(TAVILY_TARGET).map(|key| key.is_some())
 }
@@ -55,12 +89,12 @@ pub fn remove_tavily_key() -> Result<(), String> {
 
 #[cfg(windows)]
 mod platform {
-    use windows::core::{HSTRING, PWSTR};
     use windows::Win32::Foundation::ERROR_NOT_FOUND;
     use windows::Win32::Security::Credentials::{
-        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_MAX_CREDENTIAL_BLOB_SIZE,
-        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
+        CredDeleteW, CredFree, CredReadW, CredWriteW,
     };
+    use windows::core::{HSTRING, PWSTR};
 
     fn is_not_found(err: &windows::core::Error) -> bool {
         err.code() == ERROR_NOT_FOUND.to_hresult()
@@ -83,8 +117,10 @@ mod platform {
                 (*credential).CredentialBlob,
                 (*credential).CredentialBlobSize as usize,
             );
-            // Stored as UTF-16LE, the usual encoding for generic credentials.
-            let units: Vec<u16> = blob.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+            let units: Vec<u16> = blob
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect();
             let key = String::from_utf16_lossy(&units);
             CredFree(credential as *const _);
             Ok(Some(key).filter(|key| !key.is_empty()))

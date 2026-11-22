@@ -1,10 +1,7 @@
-//! Tavily web search, used as DeepSeek's `web_search` tool.
-//! Request and response shapes follow https://docs.tavily.com/documentation/api-reference/endpoint/search.
-
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const ENDPOINT: &str = "https://api.tavily.com/search";
 const MAX_RESULTS: u32 = 5;
@@ -16,8 +13,11 @@ pub struct SearchResult {
     pub content: String,
 }
 
-/// Runs a basic-depth search. Errors are readable and never include the API key.
-pub async fn search(client: &reqwest::Client, api_key: &str, query: &str) -> Result<Vec<SearchResult>, String> {
+pub async fn search(
+    client: &reqwest::Client,
+    api_key: &str,
+    query: &str,
+) -> Result<Vec<SearchResult>, String> {
     let body = json!({
         "query": query,
         "search_depth": "basic",
@@ -40,10 +40,14 @@ pub async fn search(client: &reqwest::Client, api_key: &str, query: &str) -> Res
         .await
         .map_err(|err| format!("Could not read the Tavily response: {}", err.without_url()))?;
     if !status.is_success() {
-        return Err(format!("Tavily search error ({status}): {}", error_detail(&text)));
+        return Err(format!(
+            "Tavily search error ({status}): {}",
+            error_detail(&text)
+        ));
     }
 
-    let value: Value = serde_json::from_str(&text).map_err(|_| "Tavily sent an unreadable response.".to_string())?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "Tavily sent an unreadable response.".to_string())?;
     let results = value["results"]
         .as_array()
         .map(|results| {
@@ -60,7 +64,6 @@ pub async fn search(client: &reqwest::Client, api_key: &str, query: &str) -> Res
     Ok(results)
 }
 
-/// Tavily errors carry `detail.error`, or a `detail` array of `{ msg }` for validation errors.
 fn error_detail(body: &str) -> String {
     let value: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let detail = &value["detail"];

@@ -1,0 +1,220 @@
+//! Drag-to-capture: the user drags the orb (or presses Capture) and draws a box over any part of the
+//! screen. That region, and only that region, becomes the next question's context. This is the only
+//! way an image ever leaves the machine (PRODUCT.md, "Context only by consent").
+
+use std::io::Cursor;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder};
+
+pub const CAPTURE_LABEL: &str = "capture";
+/// Longest side of the image sent to the model; larger captures are scaled down.
+const MAX_SIDE: u32 = 1600;
+/// Longest side of the thumbnail shown in the panel.
+const THUMB_SIDE: u32 = 360;
+
+#[derive(Default)]
+pub struct CaptureState {
+    /// The monitor being captured: its top-left in physical px, and its scale factor.
+    monitor: Mutex<Option<(PhysicalPosition<i32>, f64)>>,
+}
+
+impl CaptureState {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Region {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Clone, Serialize)]
+struct CaptureReady {
+    /// A small PNG data URL for the panel.
+    thumb: String,
+}
+
+/// Opens the full-screen overlay where the user draws the region.
+#[tauri::command]
+pub fn start_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>) -> Result<(), String> {
+    open_overlay(&app, &state).map_err(|err| err.to_string())
+}
+
+fn open_overlay(app: &AppHandle, state: &CaptureState) -> tauri::Result<()> {
+    let window = match app.get_webview_window(CAPTURE_LABEL) {
+        Some(window) => window,
+        None => {
+            let window = WebviewWindowBuilder::new(app, CAPTURE_LABEL, WebviewUrl::default())
+                .title("Aside capture")
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .visible(false)
+                .build()?;
+            crate::popup::prepare(&window);
+            window
+        }
+    };
+
+    let monitor = match crate::popup::cursor_position() {
+        Some((x, y)) => app.monitor_from_point(x as f64, y as f64)?,
+        None => None,
+    }
+    .or(window.primary_monitor()?);
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+    *state.monitor.lock().unwrap() = Some((*monitor.position(), monitor.scale_factor()));
+    window.set_position(*monitor.position())?;
+    window.set_size(*monitor.size())?;
+    window.show()?;
+    window.set_focus()?;
+    window.emit("capture-start", ())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_capture(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(CAPTURE_LABEL) {
+        let _ = window.hide();
+    }
+}
+
+/// The user drew a region (logical px, relative to the overlay). Grab it once the overlay is gone.
+#[tauri::command]
+pub fn finish_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>, region: Region) {
+    if let Some(window) = app.get_webview_window(CAPTURE_LABEL) {
+        let _ = window.hide();
+    }
+    let Some((origin, scale)) = *state.monitor.lock().unwrap() else {
+        return;
+    };
+    let x = origin.x + (region.x * scale).round() as i32;
+    let y = origin.y + (region.y * scale).round() as i32;
+    let width = (region.width * scale).round().max(1.0) as u32;
+    let height = (region.height * scale).round().max(1.0) as u32;
+
+    std::thread::spawn(move || {
+        // Let the overlay disappear from the screen before grabbing it.
+        std::thread::sleep(Duration::from_millis(150));
+        let Some(rgb) = grab(x, y, width, height) else {
+            return;
+        };
+        let (image, w, h) = shrink(&rgb, width, height, MAX_SIDE);
+        let (thumb, tw, th) = shrink(&rgb, width, height, THUMB_SIDE);
+        let (Some(png), Some(thumb_png)) = (encode_png(&image, w, h), encode_png(&thumb, tw, th)) else {
+            return;
+        };
+        let b64 = base64::engine::general_purpose::STANDARD;
+        app.state::<crate::ai::AiState>().set_pending_image(Some(b64.encode(png)));
+        let thumb = format!("data:image/png;base64,{}", b64.encode(thumb_png));
+        let _ = app.emit_to(crate::popup::POPUP_LABEL, "capture-ready", CaptureReady { thumb });
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = crate::summon(&handle, None);
+        });
+    });
+}
+
+/// Box-filter downscale of an RGB image so its longest side is at most `max`.
+fn shrink(rgb: &[u8], w: u32, h: u32, max: u32) -> (Vec<u8>, u32, u32) {
+    let long = w.max(h);
+    if long <= max {
+        return (rgb.to_vec(), w, h);
+    }
+    let ratio = max as f64 / long as f64;
+    let (nw, nh) = (((w as f64) * ratio).round().max(1.0) as u32, ((h as f64) * ratio).round().max(1.0) as u32);
+    let mut out = vec![0u8; (nw * nh * 3) as usize];
+    for oy in 0..nh {
+        let y0 = (oy as f64 / ratio) as u32;
+        let y1 = (((oy + 1) as f64 / ratio) as u32).clamp(y0 + 1, h);
+        for ox in 0..nw {
+            let x0 = (ox as f64 / ratio) as u32;
+            let x1 = (((ox + 1) as f64 / ratio) as u32).clamp(x0 + 1, w);
+            let mut sum = [0u32; 3];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = ((sy * w + sx) * 3) as usize;
+                    sum[0] += rgb[i] as u32;
+                    sum[1] += rgb[i + 1] as u32;
+                    sum[2] += rgb[i + 2] as u32;
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            let o = ((oy * nw + ox) * 3) as usize;
+            out[o] = (sum[0] / n) as u8;
+            out[o + 1] = (sum[1] / n) as u8;
+            out[o + 2] = (sum[2] / n) as u8;
+        }
+    }
+    (out, nw, nh)
+}
+
+fn encode_png(rgb: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    let mut bytes = Cursor::new(Vec::new());
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, w, h);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(rgb).ok()?;
+    }
+    Some(bytes.into_inner())
+}
+
+/// Copies a region of the screen (physical px) as RGB.
+#[cfg(windows)]
+fn grab(x: i32, y: i32, w: u32, h: u32) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+        SRCCOPY, SelectObject,
+    };
+
+    let (wi, hi) = (w as i32, h as i32);
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, wi, hi);
+        let old = SelectObject(memory, bitmap.into());
+        let copied = BitBlt(memory, 0, 0, wi, hi, Some(screen), x, y, SRCCOPY | CAPTUREBLT).is_ok();
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: wi,
+                biHeight: -hi,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let lines = GetDIBits(memory, bitmap, 0, h, Some(bgra.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        SelectObject(memory, old);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        if !copied || lines == 0 {
+            return None;
+        }
+    }
+    Some(bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect())
+}
+
+#[cfg(not(windows))]
+fn grab(_x: i32, _y: i32, _w: u32, _h: u32) -> Option<Vec<u8>> {
+    None
+}

@@ -2,3 +2,7 @@
 .claude/
 /package-lock.json
 tauri-app/npm
+
+# Tool output (design reviews, browser screenshots)
+.impeccable/
+.playwright-mcp/

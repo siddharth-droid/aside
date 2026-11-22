@@ -1,6 +1,9 @@
 mod ai;
+mod capture;
 mod credentials;
+mod memory;
 mod popup;
+mod selection;
 mod settings;
 #[cfg(windows)]
 mod trigger;
@@ -9,60 +12,87 @@ use std::sync::Arc;
 #[cfg(windows)]
 use std::sync::Mutex;
 
+use std::sync::atomic::Ordering;
+
 use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
 };
 
 use popup::POPUP_LABEL;
 
-const POPUP_MARGIN: f64 = 16.0;
+#[derive(Clone, serde::Serialize)]
+struct Summoned {
+    /// Text the user had selected in their app, sent along as context.
+    selection: Option<String>,
+}
 
-fn show_popup(app: &AppHandle) -> tauri::Result<()> {
+/// Reads the selection from the user's app (off the main thread: it takes a moment), then summons.
+fn summon_with_selection(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let target = app.state::<Arc<popup::HitTest>>().previous();
+        let selection = selection::copy_selection(target);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = summon(&handle, selection);
+        });
+    });
+}
+
+/// Opens the panel out of the docked orb, on the monitor under the cursor.
+pub(crate) fn summon(app: &AppHandle, selection: Option<String>) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(POPUP_LABEL) else {
         return Ok(());
     };
 
-    // The panel's top-right corner sits POPUP_MARGIN from the top-right of the primary
-    // monitor's work area; the window extends past it by the gutter. Physical pixels.
-    if let Some(monitor) = window.primary_monitor()? {
-        let work_area = monitor.work_area();
-        let scale = monitor.scale_factor();
-        let inset = ((POPUP_MARGIN - popup::GUTTER) * scale).round() as i32;
-        let size = window.outer_size()?;
-        let x = work_area.position.x + work_area.size.width as i32 - size.width as i32 - inset;
-        let y = work_area.position.y + inset;
-        window.set_position(PhysicalPosition::new(x, y))?;
+    let under_cursor = match popup::cursor_position() {
+        Some((x, y)) => app.monitor_from_point(x as f64, y as f64)?,
+        None => None,
+    };
+    if let Some(monitor) = under_cursor.or(window.primary_monitor()?) {
+        popup::place_strip(&window, &monitor)?;
     }
 
-    window.show()?;
+    app.state::<Arc<popup::HitTest>>().open.store(true, Ordering::SeqCst);
     window.set_focus()?;
-    app.state::<Arc<popup::PanelHitTest>>().start(&window)?;
-    window.emit("popup-shown", ())?;
+    window.emit("popup-shown", Summoned { selection })?;
     Ok(())
 }
 
-fn toggle_popup(app: &AppHandle) -> tauri::Result<()> {
+fn toggle(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(POPUP_LABEL) else {
         return Ok(());
     };
-    if window.is_visible()? {
+    if app.state::<Arc<popup::HitTest>>().open.load(Ordering::SeqCst) {
         window.emit("popup-hide-request", ())
     } else {
-        show_popup(app)
+        summon_with_selection(app);
+        Ok(())
     }
 }
 
-/// Opens Settings from the popup's Settings button.
+/// A click on the docked orb.
+#[tauri::command]
+fn summon_command(app: AppHandle) {
+    summon_with_selection(&app);
+}
+
+/// Pastes an answer over the user's selection in the app they came from, and closes the panel.
+#[tauri::command]
+fn replace_selection(app: AppHandle, text: String) {
+    let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());
+    hit_test.open.store(false, Ordering::SeqCst);
+    let target = hit_test.previous();
+    std::thread::spawn(move || selection::paste(target, &text));
+}
+
 #[tauri::command]
 fn open_settings_window(app: AppHandle) -> Result<(), String> {
     open_settings(&app).map_err(|err| err.to_string())
 }
 
-/// Opens the Settings window, or focuses it if it is already open.
-/// It is created on demand and destroyed when closed.
 fn open_settings(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(settings::SETTINGS_LABEL) {
         window.unminimize()?;
@@ -70,12 +100,11 @@ fn open_settings(app: &AppHandle) -> tauri::Result<()> {
     }
     let window = WebviewWindowBuilder::new(app, settings::SETTINGS_LABEL, WebviewUrl::default())
         .title("Aside settings")
-        .inner_size(360.0, 380.0)
+        .inner_size(420.0, 680.0)
         .resizable(false)
         .center()
         .build()?;
 
-    // Never leave the normal trigger disabled because the window closed mid-recording.
     #[cfg(windows)]
     {
         let handle = app.clone();
@@ -94,25 +123,44 @@ fn open_settings(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Optional .env (e.g. TAVILY_API_KEY), searched from the working directory upward.
     let _ = dotenvy::dotenv();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(ai::AiState::new())
-        .manage(popup::PanelHitTest::new())
+        .manage(popup::HitTest::new())
+        .manage(capture::CaptureState::new())
         .invoke_handler(tauri::generate_handler![
             ai::ask,
             ai::new_chat,
             open_settings_window,
-            popup::get_appearance,
-            popup::set_panel_rect,
-            popup::hide_popup,
+            summon_command,
+            replace_selection,
+            capture::start_capture,
+            capture::cancel_capture,
+            capture::finish_capture,
+            memory::get_memory,
+            memory::set_memory_enabled,
+            memory::update_memory_entry,
+            memory::delete_memory_entry,
+            memory::clear_memory,
+            settings::get_vision_settings,
+            settings::set_vision_settings,
+            credentials::get_vision_key_status,
+            credentials::save_vision_key,
+            credentials::remove_vision_key,
+            popup::set_hit_rects,
+            popup::dismiss,
             settings::get_trigger,
             settings::start_recording,
             settings::cancel_recording,
+            settings::get_provider,
+            settings::set_provider,
             credentials::get_deepseek_key_status,
             credentials::save_deepseek_key,
             credentials::remove_deepseek_key,
+            credentials::get_gemini_key_status,
+            credentials::save_gemini_key,
+            credentials::remove_gemini_key,
             credentials::get_tavily_key_status,
             credentials::save_tavily_key,
             credentials::remove_tavily_key
@@ -122,25 +170,34 @@ pub fn run() {
             #[cfg(windows)]
             let current_trigger = settings.trigger.clone();
             app.manage(settings);
+            app.manage(memory::MemoryState::load(app.handle()));
 
+            // Aside's home: always shown, docked to the right edge, never taking focus until summoned.
             let popup = WebviewWindowBuilder::new(app, POPUP_LABEL, WebviewUrl::default())
                 .title("Aside")
-                .inner_size(popup::WINDOW_WIDTH, popup::WINDOW_HEIGHT)
+                .inner_size(popup::STRIP_WIDTH, 600.0)
                 .decorations(false)
                 .transparent(true)
                 .shadow(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
                 .resizable(false)
+                .focused(false)
                 .visible(false)
                 .build()?;
-            app.manage(popup::apply(&popup));
+            popup::prepare(&popup);
+            if let Some(monitor) = popup.primary_monitor()? {
+                popup::place_strip(&popup, &monitor)?;
+            }
+            popup.set_ignore_cursor_events(true)?;
+            popup.show()?;
+            app.state::<Arc<popup::HitTest>>().start(&popup);
 
-            // The popup plays its close animation, then hides itself.
             let popup_handle = popup.clone();
+            let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());
             popup.on_window_event(move |event| {
                 if let WindowEvent::Focused(false) = event {
-                    if popup_handle.is_visible().unwrap_or(false) {
+                    if hit_test.open.load(Ordering::SeqCst) {
                         let _ = popup_handle.emit("popup-hide-request", ());
                     }
                 }
@@ -155,7 +212,7 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
-                        let _ = show_popup(app);
+                        let _ = summon(app, None);
                     }
                     "settings" => {
                         let _ = open_settings(app);
@@ -172,7 +229,7 @@ pub fn run() {
                     let main_handle = handle.clone();
                     let _ = handle.run_on_main_thread(move || match event {
                         trigger::Event::Pressed => {
-                            let _ = toggle_popup(&main_handle);
+                            let _ = toggle(&main_handle);
                         }
                         other => settings::handle_recording_event(&main_handle, other),
                     });

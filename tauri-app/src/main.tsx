@@ -1,27 +1,46 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import Settings from "./Settings";
+import Capture from "./Capture";
 import "./index.css";
 
-type Appearance = { accentDark: string; accentLight: string };
+const label = getCurrentWindow().label;
+const isSettings = label === "settings";
+const isCapture = label === "capture";
 
-/** Windows accent colour for the popup; the CSS fallbacks stay if this fails. */
-async function applyAppearance() {
+if (isCapture) {
+  document.documentElement.dataset.window = "capture";
+} else if (!isSettings) {
   const root = document.documentElement;
   root.dataset.window = "popup";
-  try {
-    const appearance = await invoke<Appearance>("get_appearance");
-    root.style.setProperty("--accent-for-dark", appearance.accentDark);
-    root.style.setProperty("--accent-for-light", appearance.accentLight);
-  } catch {}
+
+  const setTheme = (dark: boolean, live: boolean) => {
+    const next = dark ? "dark" : "light";
+    if (root.dataset.theme === next) return;
+    if (live) {
+      root.dataset.theming = "";
+      window.setTimeout(() => delete root.dataset.theming, 250);
+    }
+    root.dataset.theme = next;
+  };
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  setTheme(scheme.matches, false);
+  scheme.addEventListener("change", (e) => setTheme(e.matches, true));
+  const win = getCurrentWindow();
+  win
+    .theme()
+    .then((theme) => theme && setTheme(theme === "dark", false))
+    .catch(() => {});
+  win.onThemeChanged(({ payload }) => setTheme(payload === "dark", true)).catch(() => {});
+
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const setReduce = () => (reduce.matches ? (root.dataset.reduce = "") : delete root.dataset.reduce);
+  setReduce();
+  reduce.addEventListener("change", setReduce);
 }
 
-const isSettings = getCurrentWindow().label === "settings";
-if (!isSettings) await applyAppearance();
-
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isSettings ? <Settings /> : <App />}</React.StrictMode>,
+  <React.StrictMode>{isSettings ? <Settings /> : isCapture ? <Capture /> : <App />}</React.StrictMode>,
 );
