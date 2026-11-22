@@ -297,13 +297,7 @@
   border-radius: var(--radius-sheet);
   background: var(--sheet);
 }
-.done-note {
-  display: none;
-}
-:root[data-theme="light"] .done-note {
-  display: block;
-}
-
+:root[data-theme="light"] 
 .headline {
   margin: 0 0 8px;
   color: var(--title);
@@ -329,50 +323,6 @@
   }
 }
 
-.presence {
-  position: absolute;
-  display: grid;
-  place-items: center;
-}
-.presence > * {
-  grid-area: 1 / 1;
-}
-.presence-body {
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: center;
-  transition:
-    opacity 100ms var(--ease),
-    scale 100ms var(--ease);
-}
-.presence-body > * {
-  grid-area: 1 / 1;
-}
-.presence-body[data-closing] {
-  opacity: 0;
-  scale: 0.4;
-}
-/* The Aside orb renders at a fixed size and is scaled to the slot from its centre. */
-.presence-orb {
-  display: block;
-  transform-origin: center;
-}
-/* The face sits on the orb, so it is light on both looks. */
-.presence-face {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  fill: #fff;
-  filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.55));
-}
-.presence-face .eye-line {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 @keyframes fade-in {
   from {
     opacity: 0;

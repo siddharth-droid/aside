@@ -2,7 +2,7 @@
 
 Follow this file for all UI work. If something here conflicts with a request, ask before changing it. Settings is not covered; it keeps its own styling until it is restyled.
 
-Source of truth for values: the Island v2 playground (`tauri-app/playground-island.html`, `tauri-app/src/playground-island/`). Where this spec differs from the playground, the difference is a deliberate decision and is marked **(changed)**.
+This file is the source of truth for values. It started from the Island v2 playground (since removed); where it differed from the playground, the difference was deliberate and is marked **(changed)**.
 
 ## Purpose
 
@@ -95,7 +95,7 @@ The headline is at least two weight steps above the body in both looks. Sentence
 
 **Content layout.** The answer is laid out once at the full 420px width, pinned to the shape's right edge, inside a clip. The morph only reveals it; it never re-wraps mid-motion. Ink content padding 2px 22px 22px; Paper content padding 0 6px 6px with the sheet (padding 14px 16px 16px) inside.
 
-**Bar layout.** Presence at left 14px, top 14px. Input text from 54px to the icon buttons. Settings and New chat sit at the right of the bar **(kept from the app; the playground had none)**. Bar contents fade with width: opacity 0 at a width of 100px, 1 at 180px, so the orb shows only the presence.
+**Bar layout (changed, 21 Nov 2026).** The orb sits outside the bar now (see Presence), so the input text runs from 20px to the icon buttons: Capture, Settings and New chat, at the right. Bar contents fade with width: opacity 0 at a width of 100px, 1 at 180px.
 
 ## Window **(changed)**
 
