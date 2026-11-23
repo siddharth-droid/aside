@@ -131,7 +131,16 @@ impl HitTest {
 
         thread::spawn(move || {
             let mut inside = None;
+            let mut button_down = false;
             loop {
+                // Clicks are only reported while "show me" points are on screen.
+                let down = left_button_down();
+                if down && !button_down {
+                    if let Some((x, y)) = cursor_position() {
+                        crate::points::report_click(&window, x, y);
+                    }
+                }
+                button_down = down;
                 if let Some(fg) = foreground_window() {
                     if fg != 0 && !is_own_window(fg) {
                         this.previous.store(fg, Ordering::SeqCst);
@@ -222,6 +231,17 @@ fn set_foreground_window(hwnd: isize) {
 fn set_foreground_window(_hwnd: isize) {}
 
 #[cfg(windows)]
+fn left_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
+#[cfg(not(windows))]
+fn left_button_down() -> bool {
+    false
+}
+
+#[cfg(windows)]
 pub fn cursor_position() -> Option<(i32, i32)> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -244,7 +264,8 @@ pub fn set_hit_rects(rects: Vec<HitRect>, hit_test: State<'_, Arc<HitTest>>) {
 
 /// Called when the closing animation ends: the panel is gone and focus goes back to the user's app.
 #[tauri::command]
-pub fn dismiss(hit_test: State<'_, Arc<HitTest>>) {
+pub fn dismiss(app: tauri::AppHandle, hit_test: State<'_, Arc<HitTest>>) {
+    crate::points::hide(&app);
     if hit_test.open.swap(false, Ordering::SeqCst) {
         hit_test.restore_focus();
     }

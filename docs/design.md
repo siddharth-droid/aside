@@ -190,6 +190,15 @@ Code: `src/components/popup/Context.tsx`, `src/Capture.tsx`, `src-tauri/src/sele
 - **Answer actions:** under the latest finished answer: Copy (Ctrl Shift C), and Replace selection (Ctrl Enter) when the question came from a selection. Replace pastes into the user's app and closes the panel. These replace the old "Answered · ready for a follow-up" note.
 - **Capture:** dragging the orb more than 8px, or the bar's Capture button, opens a full-screen overlay: a 22% dim, a crosshair, and the hint "Drag over what you want to ask about · Esc to cancel" in a dark pill at the top. While drawing, the box is clear (everything else stays dimmed) and framed by the screenshot brackets from `docs/mascot.md` (3px). Esc, a click, or a box under 8px cancels.
 
+### Show me **(new, 23 Nov 2026; PRODUCT.md v2)**
+
+Code: `src/Points.tsx`, `src-tauri/src/points.rs`, the `[point: …]` tag in `src-tauri/src/ai/mood.rs`.
+
+- After a capture, the vision model marks each step's target with a hidden `[point: x1 y1 x2 y2 | label]` tag: a box on a 0-1000 scale relative to the capture (Qwen3-VL's native grounding), at most 5, only for things visible in it. Boxes outside the scale, empty, or covering more than 60% of the capture are dropped.
+- They light up on the real screen in a full-screen overlay that is always click-through and never takes focus. The current step gets the spark-and-halo from `docs/mascot.md` and a dark pill label under it (above it near the bottom of the screen): a numbered amber dot when there are several steps, then the label. Later steps wait as faint numbered outlines; finished ones fade.
+- Clicking inside the current step (within 8px) moves on; after the last one the halos fade after 700ms. The panel shows a step bar under the answer: "Step 2 of 3 · click the lit item to go on", with Back (Ctrl ↑) and Next (Ctrl ↓) chips.
+- Points clear on a new question, New chat, or when the panel closes.
+
 ### Error
 
 The shape shakes once: x 0, −3, 3, −2, 2, 0 over 360ms. Error text in `--danger`.

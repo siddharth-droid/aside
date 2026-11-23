@@ -5,6 +5,8 @@ mod sse;
 mod tavily;
 pub mod vision;
 
+pub use mood::Point;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -218,18 +220,26 @@ pub async fn ask(
         history.clone()
     };
 
+    // A new question clears whatever the last answer was pointing at.
+    crate::points::hide(&app);
+
     let filter = Mutex::new(mood::MoodFilter::default());
-    let notes = Mutex::new(Vec::new());
+    let tags = Mutex::new(mood::Tags::default());
     let emit_text = |text: &str| {
         if !text.is_empty() {
             let _ = app.emit_to(POPUP_LABEL, "ai-chunk", ChunkPayload { text });
         }
     };
     let mut on_chunk = |chunk: &str| {
-        let mut moods = Vec::new();
-        let text = filter.lock().unwrap().push(chunk, &mut moods, &mut notes.lock().unwrap());
-        for mood in &moods {
+        let mut tags = tags.lock().unwrap();
+        let (moods, points) = (tags.moods.len(), tags.points.len());
+        let text = filter.lock().unwrap().push(chunk, &mut tags);
+        for mood in &tags.moods[moods..] {
             let _ = app.emit_to(POPUP_LABEL, "ai-mood", MoodPayload { mood });
+        }
+        // Light points up as they stream in, so the first step shows while the rest is written.
+        if tags.points.len() > points {
+            crate::points::show(&app, &tags.points);
         }
         emit_text(&text);
     };
@@ -248,7 +258,7 @@ pub async fn ask(
     match result {
         Ok(reply) => {
             stored.push(Message { role: Role::Assistant, text: mood::strip(&reply), image: None });
-            state.notes.lock().unwrap().extend(notes.into_inner().unwrap());
+            state.notes.lock().unwrap().extend(tags.into_inner().unwrap().notes);
             let _ = app.emit_to(POPUP_LABEL, "ai-done", ());
             drop(stored);
             schedule_idle_curator(&app, state.generation.load(Ordering::SeqCst));
@@ -304,6 +314,7 @@ fn schedule_idle_curator(app: &AppHandle, generation: u64) {
 
 #[tauri::command]
 pub fn new_chat(app: AppHandle, state: State<'_, AiState>) {
+    crate::points::hide(&app);
     curate_now(&app);
     state.history.lock().unwrap().clear();
     *state.curated.lock().unwrap() = 0;

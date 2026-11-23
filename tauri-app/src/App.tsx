@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LazyMotion, domAnimation, useReducedMotion } from "motion/react";
 import { ScanSearch, Settings, SquarePen } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Answer } from "@/components/popup/Answer";
 import { IconButton } from "@/components/popup/IconButton";
 import { Island, type Shape, type Visibility } from "@/components/popup/Island";
 import { AsideOrb } from "@/components/mascot";
-import { ACTION_LABEL, AnswerActions, ContextCard, ContextPreview, type Action, type Context } from "@/components/popup/Context";
+import { ACTION_LABEL, AnswerActions, ContextCard, ContextPreview, StepBar, type Action, type Context } from "@/components/popup/Context";
 import { ScrollArea, scrollToEnd } from "@/components/popup/ScrollArea";
 import { StatusLine } from "@/components/popup/StatusLine";
 import * as motion from "@/lib/motion";
@@ -110,6 +110,8 @@ function App() {
   contextRef.current = context;
   const captureAt = useRef(0);
   const orbDrag = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  // "Show me": the steps lit up on screen from the latest answer about a capture.
+  const [steps, setSteps] = useState<{ index: number; count: number } | null>(null);
 
   const [vis, setVis] = useState<Visibility>("hidden");
   const visRef = useRef(vis);
@@ -214,6 +216,10 @@ function App() {
         else if (Date.now() - captureAt.current > CAPTURE_FRESH_MS) setContext(null);
         arrive();
       }),
+      listen<{ count: number }>("ai-points", (e) =>
+        setSteps((prev) => (e.payload.count ? { index: prev?.index ?? 0, count: e.payload.count } : null)),
+      ),
+      listen<{ index: number; count: number }>("points-active", (e) => setSteps(e.payload)),
       listen<{ thumb: string }>("capture-ready", (e) => {
         captureAt.current = Date.now();
         setContext({ kind: "image", thumb: e.payload.thumb });
@@ -335,6 +341,10 @@ function App() {
   const lastAnswer = done && lastTurn?.answer?.role === "assistant" ? lastTurn.answer.text : null;
   const canReplace = !!lastAnswer && lastTurn?.context?.kind === "text";
 
+  function step(delta: number) {
+    emitTo("pointer", "points-step", { delta }).catch(() => {});
+  }
+
   function copyAnswer() {
     if (lastAnswer) navigator.clipboard.writeText(plainAnswer(lastAnswer)).catch(() => {});
   }
@@ -376,6 +386,9 @@ function App() {
           } else if (e.ctrlKey && !e.shiftKey && (key === "t" || key === "r") && contextRef.current?.kind === "text") {
             e.preventDefault();
             send(key === "t" ? "translate" : "rewrite");
+          } else if (e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp") && steps && steps.index >= 0) {
+            e.preventDefault();
+            step(e.key === "ArrowDown" ? 1 : -1);
           } else if (e.ctrlKey && e.shiftKey && key === "c" && lastAnswer) {
             e.preventDefault();
             copyAnswer();
@@ -418,6 +431,7 @@ function App() {
               </div>
             </section>
           ))}
+          {lastAnswer && steps && <StepBar index={steps.index} count={steps.count} onStep={step} />}
           {lastAnswer && <AnswerActions onCopy={copyAnswer} onReplace={canReplace ? replaceSelection : undefined} />}
           {context && (
             <ContextCard

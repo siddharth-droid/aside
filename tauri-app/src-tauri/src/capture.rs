@@ -18,13 +18,19 @@ const THUMB_SIDE: u32 = 360;
 
 #[derive(Default)]
 pub struct CaptureState {
-    /// The monitor being captured: its top-left in physical px, and its scale factor.
-    monitor: Mutex<Option<(PhysicalPosition<i32>, f64)>>,
+    /// The monitor being captured: its top-left and size in physical px, and its scale factor.
+    monitor: Mutex<Option<(PhysicalPosition<i32>, tauri::PhysicalSize<u32>, f64)>>,
+    /// The last region captured, so "show me" can light up things inside it.
+    last: Mutex<Option<crate::points::Captured>>,
 }
 
 impl CaptureState {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    pub fn last(&self) -> Option<crate::points::Captured> {
+        *self.last.lock().unwrap()
     }
 }
 
@@ -81,7 +87,7 @@ fn open_overlay(app: &AppHandle, state: &CaptureState) -> tauri::Result<()> {
     let Some(monitor) = monitor else {
         return Ok(());
     };
-    *state.monitor.lock().unwrap() = Some((*monitor.position(), monitor.scale_factor()));
+    *state.monitor.lock().unwrap() = Some((*monitor.position(), *monitor.size(), monitor.scale_factor()));
     window.set_position(*monitor.position())?;
     window.set_size(*monitor.size())?;
     window.show()?;
@@ -103,13 +109,24 @@ pub fn finish_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>, regio
     if let Some(window) = app.get_webview_window(CAPTURE_LABEL) {
         let _ = window.hide();
     }
-    let Some((origin, scale)) = *state.monitor.lock().unwrap() else {
+    let Some((origin, size, scale)) = *state.monitor.lock().unwrap() else {
         return;
     };
     let x = origin.x + (region.x * scale).round() as i32;
     let y = origin.y + (region.y * scale).round() as i32;
     let width = (region.width * scale).round().max(1.0) as u32;
     let height = (region.height * scale).round().max(1.0) as u32;
+    *state.last.lock().unwrap() = Some(crate::points::Captured {
+        x,
+        y,
+        width,
+        height,
+        monitor_x: origin.x,
+        monitor_y: origin.y,
+        monitor_width: size.width,
+        monitor_height: size.height,
+        scale,
+    });
 
     std::thread::spawn(move || {
         // Let the overlay disappear from the screen before grabbing it.

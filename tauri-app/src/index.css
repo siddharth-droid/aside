@@ -466,3 +466,75 @@
   font-size: 13px;
   pointer-events: none;
 }
+
+/* ---------- Show me (points overlay) ---------- */
+
+:root[data-window="pointer"] body {
+  overflow: hidden;
+  background: transparent;
+}
+.points {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--font-sans);
+  transition: opacity 300ms var(--ease);
+}
+.points[data-leaving] {
+  opacity: 0;
+}
+.point-ghost {
+  position: fixed;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1.5px rgba(255, 241, 228, 0.55), 0 0 10px rgba(245, 167, 66, 0.35);
+  transition: opacity 300ms var(--ease);
+}
+.point-ghost[data-done] {
+  opacity: 0;
+}
+.point-ghost span {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(20, 21, 24, 0.82);
+  color: #fff1e4;
+  font-size: 11px;
+  font-weight: 600;
+}
+.point-label {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(20, 21, 24, 0.86);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  color: #f4f4f5;
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  animation: fade-in 200ms var(--ease) 450ms both;
+}
+.point-label b {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f5a742;
+  color: #1d1d1f;
+  font-size: 11px;
+}
+.chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.chip:disabled:hover {
+  background: var(--fill);
+}

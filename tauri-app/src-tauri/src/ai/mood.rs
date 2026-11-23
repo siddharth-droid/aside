@@ -1,6 +1,8 @@
 //! Pulls hidden tags out of the reply stream, so they never reach the answer text or the stored history:
-//! `[mood:x]`, which starts each reply and becomes the orb's mood, and `[remember: …]`, a note the model
-//! leaves for the memory curator (see `crate::memory`).
+//! - `[mood:x]` starts each reply and becomes the orb's mood;
+//! - `[remember: …]` is a note the model leaves for the memory curator (see `crate::memory`);
+//! - `[point: x1 y1 x2 y2 | label]` marks something in a screen capture to light up, as a box on a
+//!   0–1000 scale relative to the capture (Qwen3-VL's native grounding format; see `crate::points`).
 
 pub const MOODS: [&str; 7] = [
     "neutral",
@@ -16,6 +18,53 @@ const TAG: &str = "[mood:";
 const MAX_TAG: usize = 32;
 const NOTE: &str = "[remember:";
 const MAX_NOTE: usize = 400;
+const POINT: &str = "[point:";
+const MAX_POINT: usize = 120;
+
+/// Something in a capture to light up: a box on a 0–1000 scale relative to the capture, and a short label.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub label: String,
+}
+
+impl Point {
+    /// Parses `x1 y1 x2 y2 | label` (commas or spaces). Rejects boxes outside 0–1000, empty boxes, and
+    /// boxes covering most of the capture (that isn't pointing at anything).
+    fn parse(body: &str) -> Option<Point> {
+        let (coords, label) = match body.split_once('|') {
+            Some((coords, label)) => (coords, label.trim()),
+            None => (body, ""),
+        };
+        let n: Vec<f64> = coords
+            .split(|c: char| c == ',' || c.is_whitespace() || c == '(' || c == ')')
+            .filter(|t| !t.is_empty())
+            .map(|t| t.parse::<f64>())
+            .collect::<Result<_, _>>()
+            .ok()?;
+        if n.len() != 4 || n.iter().any(|v| !(0.0..=1000.0).contains(v)) {
+            return None;
+        }
+        let (x1, x2) = (n[0].min(n[2]), n[0].max(n[2]));
+        let (y1, y2) = (n[1].min(n[3]), n[1].max(n[3]));
+        let area = (x2 - x1) * (y2 - y1);
+        if x2 - x1 < 1.0 || y2 - y1 < 1.0 || area > 0.6 * 1_000_000.0 {
+            return None;
+        }
+        Some(Point { x1, y1, x2, y2, label: label.chars().take(40).collect() })
+    }
+}
+
+/// Everything pulled out of a reply.
+#[derive(Default)]
+pub struct Tags {
+    pub moods: Vec<String>,
+    pub notes: Vec<String>,
+    pub points: Vec<Point>,
+}
 
 #[derive(Default)]
 pub struct MoodFilter {
@@ -24,9 +73,8 @@ pub struct MoodFilter {
 }
 
 impl MoodFilter {
-    /// Feeds one chunk. Returns the text that is safe to show, and pushes any complete, known moods
-    /// and any memory notes.
-    pub fn push(&mut self, text: &str, moods: &mut Vec<String>, notes: &mut Vec<String>) -> String {
+    /// Feeds one chunk. Returns the text that is safe to show, and collects any complete tags.
+    pub fn push(&mut self, text: &str, tags: &mut Tags) -> String {
         self.pending.push_str(text);
         let mut out = String::new();
         loop {
@@ -41,7 +89,7 @@ impl MoodFilter {
             let lower = rest.to_ascii_lowercase();
 
             let partial = |tag: &str| lower.len() < tag.len() && tag.starts_with(&lower);
-            if partial(TAG) || partial(NOTE) {
+            if partial(TAG) || partial(NOTE) || partial(POINT) {
                 self.pending = rest;
                 break;
             }
@@ -49,6 +97,8 @@ impl MoodFilter {
                 (TAG, MAX_TAG)
             } else if lower.starts_with(NOTE) {
                 (NOTE, MAX_NOTE)
+            } else if lower.starts_with(POINT) {
+                (POINT, MAX_POINT)
             } else {
                 self.emit(&mut out, "[");
                 self.pending = rest[1..].to_string();
@@ -60,11 +110,15 @@ impl MoodFilter {
                     if prefix == TAG {
                         let mood = body.to_ascii_lowercase();
                         if MOODS.contains(&mood.as_str()) {
-                            moods.push(mood);
+                            tags.moods.push(mood);
                         }
                         self.skip_space = true;
+                    } else if prefix == POINT {
+                        if let Some(point) = Point::parse(body) {
+                            tags.points.push(point);
+                        }
                     } else if !body.is_empty() {
-                        notes.push(body.to_string());
+                        tags.notes.push(body.to_string());
                     }
                     self.pending = rest[end + 1..].to_string();
                 }
@@ -105,8 +159,8 @@ impl MoodFilter {
 /// Removes every hidden tag from a finished reply.
 pub fn strip(reply: &str) -> String {
     let mut filter = MoodFilter::default();
-    let (mut moods, mut notes) = (Vec::new(), Vec::new());
-    let mut out = filter.push(reply, &mut moods, &mut notes);
+    let mut tags = Tags::default();
+    let mut out = filter.push(reply, &mut tags);
     out.push_str(&filter.finish());
     out.trim_end().to_string()
 }
@@ -121,14 +175,30 @@ mod tests {
     }
 
     fn run_all(chunks: &[&str]) -> (String, Vec<String>, Vec<String>) {
+        let (out, tags) = run_tags(chunks);
+        (out, tags.moods, tags.notes)
+    }
+
+    fn run_tags(chunks: &[&str]) -> (String, Tags) {
         let mut filter = MoodFilter::default();
-        let (mut moods, mut notes) = (Vec::new(), Vec::new());
+        let mut tags = Tags::default();
         let mut out = String::new();
         for chunk in chunks {
-            out.push_str(&filter.push(chunk, &mut moods, &mut notes));
+            out.push_str(&filter.push(chunk, &mut tags));
         }
         out.push_str(&filter.finish());
-        (out, moods, notes)
+        (out, tags)
+    }
+
+    #[test]
+    fn pulls_out_points_and_rejects_bad_boxes() {
+        let (out, tags) = run_tags(&[
+            "1. Open **File** [point: 12, 30, 60,", " 70 | File menu]\n2. Then [point: 0 0 1000 1000 | everything]",
+            " and [point: 5 5 nope 9]done",
+        ]);
+        assert_eq!(out, "1. Open **File** \n2. Then  and done");
+        assert_eq!(tags.points.len(), 1);
+        assert_eq!(tags.points[0], Point { x1: 12.0, y1: 30.0, x2: 60.0, y2: 70.0, label: "File menu".into() });
     }
 
     #[test]

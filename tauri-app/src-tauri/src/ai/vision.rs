@@ -11,7 +11,8 @@ use super::{BoxFuture, Message, Provider, Role, deepseek, local_date};
 pub const DEFAULT_BASE_URL: &str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1";
 pub const DEFAULT_MODEL: &str = "qwen3-vl-plus";
 
-const PROMPT_VISION: &str = "\n- The user may share a capture of part of their screen. Answer about what it shows; read any text in it carefully. Don't describe the image unless asked.";
+const PROMPT_VISION: &str = "\n- The user may share a capture of part of their screen. Answer about what it shows; read any text in it carefully. Don't describe the image unless asked.\n\
+- When the user asks where something is or how to do something in the capture, show them: right after each step, add a hidden tag marking the thing to look at or click, like [point: x1 y1 x2 y2 | Export button]. The four numbers are that element's bounding box on a 0-1000 scale relative to the capture's width and height (x1 y1 top-left, x2 y2 bottom-right). The label names it in 1 to 3 words. One tag per step, in order, at most 5. Only mark things actually visible in the capture; if it isn't visible, say where it probably is instead of guessing a box.";
 
 pub struct Vision {
     client: reqwest::Client,

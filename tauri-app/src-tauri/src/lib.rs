@@ -2,6 +2,7 @@ mod ai;
 mod capture;
 mod credentials;
 mod memory;
+mod points;
 mod popup;
 mod selection;
 mod settings;
@@ -139,6 +140,7 @@ pub fn run() {
             capture::start_capture,
             capture::cancel_capture,
             capture::finish_capture,
+            points::hide_points,
             memory::get_memory,
             memory::set_memory_enabled,
             memory::update_memory_entry,
@@ -194,6 +196,7 @@ pub fn run() {
             popup.show()?;
             app.state::<Arc<popup::HitTest>>().start(&popup);
             capture::create_window(app.handle())?;
+            points::create_window(app.handle())?;
 
             let popup_handle = popup.clone();
             let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());

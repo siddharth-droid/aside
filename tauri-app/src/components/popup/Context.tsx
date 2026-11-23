@@ -1,4 +1,4 @@
-import { Copy, Check, Replace, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Check, Replace, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "./IconButton";
 
@@ -62,6 +62,32 @@ export function ContextCard({
         ))}
         <span className="ml-1 text-meta text-muted">or type a question</span>
       </div>
+    </div>
+  );
+}
+
+/** "Show me": which lit step the user is on, with back and next. Clicking the lit item also moves on. */
+export function StepBar({ index, count, onStep }: { index: number; count: number; onStep: (delta: number) => void }) {
+  const done = index < 0;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 text-meta text-muted">
+        {done ? "All steps done" : count > 1 ? `Step ${index + 1} of ${count} · click the lit item to go on` : "Lit up on your screen"}
+      </span>
+      {!done && count > 1 && (
+        <>
+          <button className="chip" onClick={() => onStep(-1)} disabled={index === 0}>
+            <ChevronUp aria-hidden />
+            Back
+            <kbd>Ctrl ↑</kbd>
+          </button>
+          <button className="chip" onClick={() => onStep(1)} disabled={index === count - 1}>
+            <ChevronDown aria-hidden />
+            Next
+            <kbd>Ctrl ↓</kbd>
+          </button>
+        </>
+      )}
     </div>
   );
 }

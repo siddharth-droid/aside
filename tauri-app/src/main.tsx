@@ -4,14 +4,16 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import Settings from "./Settings";
 import Capture from "./Capture";
+import Points from "./Points";
 import "./index.css";
 
 const label = getCurrentWindow().label;
 const isSettings = label === "settings";
 const isCapture = label === "capture";
+const isPointer = label === "pointer";
 
-if (isCapture) {
-  document.documentElement.dataset.window = "capture";
+if (isCapture || isPointer) {
+  document.documentElement.dataset.window = label;
 } else if (!isSettings) {
   const root = document.documentElement;
   root.dataset.window = "popup";
@@ -42,5 +44,5 @@ if (isCapture) {
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isSettings ? <Settings /> : isCapture ? <Capture /> : <App />}</React.StrictMode>,
+  <React.StrictMode>{isSettings ? <Settings /> : isCapture ? <Capture /> : isPointer ? <Points /> : <App />}</React.StrictMode>,
 );

@@ -66,6 +66,7 @@ No arrows. The orb sends a little of its own light to the target, and the target
   - Release: everything fades over 260ms.
 - **Reduced motion:** no spark, tail or motes. The halo fades in and out (120ms).
 - `pointAt` takes a point or a box. Prefer a box (the element's bounds) so the halo can hug it.
+- **Steps (show me):** with several targets, only the current one gets the spark and halo; later ones wait as faint outlines (1.5px warm white at 55%, a soft amber glow) with a small numbered dot, and a dark pill label names the current one. See `docs/design.md`, "Show me".
 
 ## Screenshot frame
 

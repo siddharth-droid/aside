@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pointer",
+  "description": "Capability for the show-me overlay",
+  "windows": ["pointer"],
+  "permissions": [
+    "core:default"
+  ]
+}
