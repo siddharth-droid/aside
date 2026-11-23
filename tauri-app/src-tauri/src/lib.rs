@@ -88,8 +88,9 @@ fn replace_selection(app: AppHandle, text: String) {
     std::thread::spawn(move || selection::paste(target, &text));
 }
 
+/// Async: creating a window inside a synchronous command deadlocks the main thread on Windows.
 #[tauri::command]
-fn open_settings_window(app: AppHandle) -> Result<(), String> {
+async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     open_settings(&app).map_err(|err| err.to_string())
 }
 
@@ -192,6 +193,7 @@ pub fn run() {
             popup.set_ignore_cursor_events(true)?;
             popup.show()?;
             app.state::<Arc<popup::HitTest>>().start(&popup);
+            capture::create_window(app.handle())?;
 
             let popup_handle = popup.clone();
             let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());

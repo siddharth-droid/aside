@@ -107,6 +107,8 @@ pub struct HitTest {
     rects: Mutex<Vec<HitRect>>,
     /// The last foreground window that wasn't Aside: where focus goes back on dismiss.
     previous: AtomicIsize,
+    /// The strip's own window handle.
+    strip: AtomicIsize,
     /// Whether the panel is open (summoned and not yet dismissed).
     pub open: AtomicBool,
 }
@@ -116,12 +118,14 @@ impl HitTest {
         Arc::new(Self {
             rects: Mutex::new(Vec::new()),
             previous: AtomicIsize::new(0),
+            strip: AtomicIsize::new(0),
             open: AtomicBool::new(false),
         })
     }
 
     /// Runs for the life of the app: the strip is always shown.
     pub fn start(self: &Arc<Self>, window: &WebviewWindow) {
+        self.strip.store(window_handle(window), Ordering::SeqCst);
         let this = Arc::clone(self);
         let window = window.clone();
 
@@ -153,13 +157,26 @@ impl HitTest {
         self.previous.load(Ordering::SeqCst)
     }
 
-    /// Gives focus back to the app the user was in before summoning Aside.
+    /// Gives focus back to the app the user was in before summoning Aside, but only if the strip
+    /// still has it. If the user moved on (to Settings, the capture overlay, or another app), focus
+    /// stays where they put it.
     pub fn restore_focus(&self) {
         let previous = self.previous.load(Ordering::SeqCst);
-        if previous != 0 {
+        let strip = self.strip.load(Ordering::SeqCst);
+        if previous != 0 && foreground_window() == Some(strip) {
             set_foreground_window(previous);
         }
     }
+}
+
+#[cfg(windows)]
+fn window_handle(window: &WebviewWindow) -> isize {
+    window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+#[cfg(not(windows))]
+fn window_handle(_window: &WebviewWindow) -> isize {
+    0
 }
 
 /// Whether a window belongs to Aside itself (the strip, the capture overlay, Settings).

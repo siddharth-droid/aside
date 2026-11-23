@@ -42,30 +42,36 @@ struct CaptureReady {
     thumb: String,
 }
 
-/// Opens the full-screen overlay where the user draws the region.
+/// Creates the (hidden) overlay window. Called once at startup: creating a window inside a
+/// synchronous command deadlocks the main thread on Windows, and a ready window opens instantly.
+pub fn create_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    if let Some(window) = app.get_webview_window(CAPTURE_LABEL) {
+        return Ok(window);
+    }
+    let window = WebviewWindowBuilder::new(app, CAPTURE_LABEL, WebviewUrl::default())
+        .title("Aside capture")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    crate::popup::prepare(&window);
+    Ok(window)
+}
+
+/// Opens the full-screen overlay where the user draws the region. Async, so it never runs on
+/// (and can never block) the main thread.
 #[tauri::command]
-pub fn start_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>) -> Result<(), String> {
+pub async fn start_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>) -> Result<(), String> {
     open_overlay(&app, &state).map_err(|err| err.to_string())
 }
 
 fn open_overlay(app: &AppHandle, state: &CaptureState) -> tauri::Result<()> {
-    let window = match app.get_webview_window(CAPTURE_LABEL) {
-        Some(window) => window,
-        None => {
-            let window = WebviewWindowBuilder::new(app, CAPTURE_LABEL, WebviewUrl::default())
-                .title("Aside capture")
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .resizable(false)
-                .visible(false)
-                .build()?;
-            crate::popup::prepare(&window);
-            window
-        }
-    };
+    let window = create_window(app)?;
 
     let monitor = match crate::popup::cursor_position() {
         Some((x, y)) => app.monitor_from_point(x as f64, y as f64)?,
