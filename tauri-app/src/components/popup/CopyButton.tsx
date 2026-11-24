@@ -32,25 +32,31 @@ export function CopyButton({ label, getText, className }: Props) {
   }
 
   return (
-    <IconButton
-      label={copied ? "Copied" : label}
-      onClick={copy}
-      tooltipOpen={copied}
-      className={cn(copied && "opacity-100", className)}
-    >
-      <span className="grid *:col-start-1 *:row-start-1">
-        <AnimatePresence initial={false}>
-          <m.span
-            key={copied ? "check" : "copy"}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={reduceMotion ? reduced : iconSwap}
-          >
-            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-          </m.span>
-        </AnimatePresence>
+    <div className={cn("flex items-center gap-1.5", className, copied && "opacity-100")}>
+      <span
+        role="status"
+        className={cn(
+          "pointer-events-none text-meta text-muted transition-opacity duration-(--duration-fade) ease-(--ease-enter)",
+          copied ? "opacity-100" : "opacity-0",
+        )}
+      >
+        {copied ? "Copied" : ""}
       </span>
-    </IconButton>
+      <IconButton label={label} onClick={copy}>
+        <span className="grid *:col-start-1 *:row-start-1">
+          <AnimatePresence initial={false}>
+            <m.span
+              key={copied ? "check" : "copy"}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={reduceMotion ? reduced : iconSwap}
+            >
+              {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            </m.span>
+          </AnimatePresence>
+        </span>
+      </IconButton>
+    </div>
   );
 }

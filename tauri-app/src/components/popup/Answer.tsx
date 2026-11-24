@@ -22,7 +22,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
       <CopyButton
         label="Copy code"
         getText={() => pre.current?.textContent ?? ""}
-        className="absolute top-1.5 right-1.5 opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100"
+        className="absolute top-1.5 right-1.5 opacity-0 group-hover/code:opacity-100 has-focus-visible:opacity-100"
       />
     </div>
   );
@@ -85,7 +85,7 @@ export function Answer({ text, complete }: { text: string; complete: boolean }) 
           <CopyButton
             label="Copy answer"
             getText={() => text}
-            className="opacity-0 group-hover/answer:opacity-100 focus-visible:opacity-100"
+            className="opacity-0 group-hover/answer:opacity-100 has-focus-visible:opacity-100"
           />
         </div>
       )}

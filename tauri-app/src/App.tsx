@@ -4,8 +4,8 @@ import { ScanSearch, Settings, SquarePen } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { Answer } from "@/components/popup/Answer";
+import { HintGroup } from "@/components/popup/Hint";
 import { IconButton } from "@/components/popup/IconButton";
 import { Island, type Shape, type Visibility } from "@/components/popup/Island";
 import { AsideOrb } from "@/components/mascot";
@@ -18,7 +18,6 @@ import { ORB_MOOD, isMood, type Expression, type Mood } from "@/lib/face";
 type Message = { role: "user" | "assistant" | "error"; text: string; status?: string; context?: Context };
 type Turn = { question: string; context?: Context; answer?: Message };
 
-const TOOLTIP_DELAY_MS = 500;
 const BAR = 56;
 const PANEL_MAX = 480;
 const SLEEP_AFTER_MS = 25_000;
@@ -112,6 +111,8 @@ function App() {
   const orbDrag = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   // "Show me": the steps lit up on screen from the latest answer about a capture.
   const [steps, setSteps] = useState<{ index: number; count: number } | null>(null);
+  // Width of the bar's button hint while it shows; the input fades out underneath it.
+  const [hintWidth, setHintWidth] = useState<number | null>(null);
 
   const [vis, setVis] = useState<Visibility>("hidden");
   const visRef = useRef(vis);
@@ -398,9 +399,14 @@ function App() {
         placeholder={placeholder}
         aria-label={placeholder}
         autoFocus
+        style={
+          hintWidth === null
+            ? undefined
+            : { maskImage: `linear-gradient(to left, transparent ${hintWidth + 4}px, #000 ${hintWidth + 28}px)` }
+        }
         className="h-full min-w-0 flex-1 bg-transparent text-input text-title caret-caret outline-none placeholder:text-muted disabled:text-muted"
       />
-      <div className="flex gap-0.5">
+      <HintGroup active={vis === "open"} onWidth={setHintWidth}>
         <IconButton label="Capture part of the screen" onClick={() => invoke("start_capture")}>
           <ScanSearch aria-hidden />
         </IconButton>
@@ -410,7 +416,7 @@ function App() {
         <IconButton label="New chat" onClick={newChat} disabled={streaming}>
           <SquarePen aria-hidden />
         </IconButton>
-      </div>
+      </HintGroup>
     </div>
   );
 
@@ -450,7 +456,7 @@ function App() {
 
   return (
     <LazyMotion features={domAnimation} strict>
-      <TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>
+      <>
         <Island
           vis={vis}
           shape={shape}
@@ -508,7 +514,7 @@ function App() {
         <p role="status" className="sr-only">
           {thinking && !status ? "Thinking" : ""}
         </p>
-      </TooltipProvider>
+      </>
     </LazyMotion>
   );
 }

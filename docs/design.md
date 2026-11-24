@@ -18,7 +18,7 @@ A quick-answer popup summoned over whatever the user is doing. They ask, read, a
 
 ## Stack
 
-Tailwind CSS v4, shadcn/ui (Tooltip only), Motion (`motion/react`, LazyMotion + `domAnimation`), lucide-react icons, react-markdown + remark-gfm. Fonts: Geist via `@fontsource-variable/geist` (bundled, never fetched); Georgia and Cascadia Mono from Windows. No other UI or animation libraries. Exception, Settings only: UI SDK (`@ui-sdk/react`, beta) for the AI provider Select, as a trial. Exception, mascot only: React Three Fiber (`@react-three/fiber`, on the existing `three`) for the Aside orb, specified in `docs/mascot.md`. It replaced the shader orb (ORB-06) as the popup's face on 21 Nov 2026.
+Tailwind CSS v4, Motion (`motion/react`, LazyMotion + `domAnimation`), lucide-react icons, react-markdown + remark-gfm. Fonts: Geist via `@fontsource-variable/geist` (bundled, never fetched); Georgia and Cascadia Mono from Windows. No other UI or animation libraries. Exception, Settings only: UI SDK (`@ui-sdk/react`, beta) for the AI provider Select, as a trial. Exception, mascot only: React Three Fiber (`@react-three/fiber`, on the existing `three`) for the Aside orb, specified in `docs/mascot.md`. It replaced the shader orb (ORB-06) as the popup's face on 21 Nov 2026.
 
 ## Looks and theme
 
@@ -68,7 +68,7 @@ The depth shadow's reach is 0px above, 16px to the sides and 32px below the shap
 | `--text-headline` (Paper) | 17 / 24, −0.01em | **700 (changed from 600, 16.5/23)** | Geist | First sentence of an answer |
 | `--text-body` | 14 / 22 | 400 | Geist | Answer body, list items, error text |
 | `--text-heading` | 15 / 22 | 600 | Geist | Markdown headings inside an answer |
-| `--text-meta` | 12.5 / 18 | 400 | Geist | Question line, status caption, tooltips |
+| `--text-meta` | 12.5 / 18 | 400 | Geist | Question line, status caption, button hints |
 | `--text-note` | 12 / 16 | 400 | Geist | Paper's done note |
 | `--text-code` | 12.5 / 19 | 400 | Cascadia Mono, Consolas | Inline and block code |
 
@@ -223,7 +223,8 @@ New chat keeps the popup open (it never closes it): content fades, and the panel
 
 ## Components
 
-- **Icon button:** 30px round, 16px lucide icon, `--muted`; hover `--fill` and `--title`; pressed `--fill-strong` and scale 0.96 (100ms); focus 2px `--caret` ring, 2px offset; tooltip (shadcn) to the left after 500ms.
+- **Icon button:** 30px round, 16px lucide icon, `--muted`; hover `--fill` and `--title`; pressed `--fill-strong` and scale 0.96 (100ms); focus 2px `--caret` ring, 2px offset.
+- **Button hint (changed, 23 Nov 2026: replaces floating tooltips):** the bar's icon buttons name themselves in plain text inside the bar, 8px left of the button row, `--text-meta` `--muted`, fading in and out over `--duration-fade`. The input fades out underneath it (a mask) so the two never overlap. The first hint waits 500ms of hover; within 300ms of one closing, the next shows at once (no delay, no fade-in). Keyboard focus shows it at once. A click, pointer leave, blur, the window losing focus or the panel leaving open state clears it. Floating tooltips are not used: they appear outside the one shape and can outlive it. Buttons in the answer area show no hint; their copy feedback is inline ("Copied" beside the button for 1.5s).
 - **Question line:** `--text-meta`, `--muted`, at most two lines, then an ellipsis.
 - **Headline:** the first sentence of the first paragraph (up to the first `.`, `!` or `?` followed by a space or the end). If the answer starts with code, a list or a heading, there is no headline. While streaming, an unfinished first sentence is already shown as the headline (so words never jump from body to headline); if it grows past 160 characters without ending, it becomes body text instead.
 - **Body:** paragraphs 10px apart; lists indented 16px with 4px `--muted` dots; markdown headings use `--text-heading`; links `--link`, underlined.
@@ -241,10 +242,11 @@ New chat keeps the popup open (it never closes it): content fades, and the panel
 | Searching caption | Searching for "{query}" |
 | Thinking (screen readers only) | Thinking |
 | Done note (Paper) | Answered · ready for a follow-up |
-| Copy answer, tooltip / after click | Copy answer / Copied |
-| Copy code, tooltip / after click | Copy code / Copied |
-| New chat tooltip | New chat |
-| Settings tooltip | Settings |
+| Copy answer, label / after click | Copy answer / Copied |
+| Copy code, label / after click | Copy code / Copied |
+| Capture hint | Capture part of the screen |
+| New chat hint | New chat |
+| Settings hint | Settings |
 | No API key | Add your DeepSeek API key in Settings to start asking. |
 | Request failed (no detail) | Couldn't get an answer. Check your connection and try again. |
 | Request failed (provider message) | Couldn't get an answer: {message} |
@@ -255,7 +257,7 @@ Rules: sentence case, no exclamation marks, no apologies, errors say what happen
 
 - Text contrast at least 4.5:1 on its surface in both looks. Computed: Ink muted 5.1:1, body 11.9:1, danger 5.6:1, link 10.0:1; Paper muted 5.1:1 on the sheet and 4.8:1 on the surface, danger 5.0:1, link 5.8:1. Paper's danger, link, placeholder and note colours were darkened from the playground (3.3, 4.2, 3.2 and 2.8:1) to meet this.
 - Full keyboard use: Tab order is input, Settings, New chat, then copy buttons; visible focus on every control.
-- Icon buttons have an `aria-label` matching their tooltip.
+- Icon buttons have an `aria-label` matching their hint; "Copied" is announced (`role="status"`).
 - The answer area is `aria-live="polite"`; "Thinking" and the searching caption are `role="status"`.
 - The presence (the orb) is `aria-hidden`; every state it shows is also stated in text or to screen readers.
 
