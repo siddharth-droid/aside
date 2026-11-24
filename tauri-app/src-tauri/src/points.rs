@@ -174,7 +174,8 @@ fn orb_centre(app: &AppHandle, captured: &Captured) -> Orb {
         return fallback;
     };
     let cx = position.x as f64 + size.width as f64 - (24.0 + 32.0) * strip_scale;
-    let cy = position.y as f64 + size.height as f64 * 0.3;
+    let orb_y = app.state::<crate::settings::SettingsState>().orb_y();
+    let cy = position.y as f64 + size.height as f64 * orb_y;
     Orb {
         x: (cx - captured.monitor_x as f64) / captured.scale,
         y: (cy - captured.monitor_y as f64) / captured.scale,

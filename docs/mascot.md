@@ -41,6 +41,7 @@ Mood lives in the core colour and the eyes. The body, size and position never ch
 | `happy` | `#fff1c9` → `#ff9e6b` bright amber to peach | 1.25 | curved arches (︵ ︵) | core floods the whole body and glows past it |
 | `curious` | `#c4f5ec` → `#4fc4bb` cool teal | 1.0 | right eye 25% larger | whole orb tilts 8° |
 | `thinking` | `#f2c98a` → `#c9894a` dimmed amber | 0.6 | look up | slow swirl inside the core, one turn per 4s |
+| `concerned` | `#d3ddeb` → `#7d93b8` cool blue-grey | 0.8 | look down and aside, right eye slightly smaller | leans 5°; for unsure or worrying answers and errors (added 24 Nov 2026) |
 | `screenshot` | `#ffb8a8` → `#ff7f6e` soft coral | 1.1 | closed (‿ ‿) | four light corner brackets frame the capture |
 
 ## Looks

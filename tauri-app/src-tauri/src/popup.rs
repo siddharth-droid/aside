@@ -111,6 +111,8 @@ pub struct HitTest {
     strip: AtomicIsize,
     /// Whether the panel is open (summoned and not yet dismissed).
     pub open: AtomicBool,
+    /// While the user drags the orb, the strip keeps taking the mouse wherever it is.
+    hold: AtomicBool,
 }
 
 impl HitTest {
@@ -120,6 +122,7 @@ impl HitTest {
             previous: AtomicIsize::new(0),
             strip: AtomicIsize::new(0),
             open: AtomicBool::new(false),
+            hold: AtomicBool::new(false),
         })
     }
 
@@ -132,7 +135,17 @@ impl HitTest {
         thread::spawn(move || {
             let mut inside = None;
             let mut button_down = false;
+            let mut tick: u32 = 0;
+            let mut away_ticks = 0;
             loop {
+                tick = tick.wrapping_add(1);
+                // Every half second, while docked, follow the cursor to another monitor once it has
+                // stayed there for a moment.
+                if tick % 30 == 0 && !this.open.load(Ordering::SeqCst) && !this.hold.load(Ordering::SeqCst) {
+                    if follow_cursor_monitor(&window, &mut away_ticks) {
+                        inside = None;
+                    }
+                }
                 // Clicks are only reported while "show me" points are on screen.
                 let down = left_button_down();
                 if down && !button_down {
@@ -150,7 +163,8 @@ impl HitTest {
                     (cursor_position(), window.inner_position(), window.scale_factor())
                 {
                     let (lx, ly) = ((x - origin.x) as f64 / scale, (y - origin.y) as f64 / scale);
-                    let now = this.rects.lock().unwrap().iter().any(|r| r.contains(lx, ly));
+                    let now = this.hold.load(Ordering::SeqCst)
+                        || this.rects.lock().unwrap().iter().any(|r| r.contains(lx, ly));
                     if inside != Some(now) {
                         inside = Some(now);
                         let _ = window.set_ignore_cursor_events(!now);
@@ -254,6 +268,33 @@ pub fn cursor_position() -> Option<(i32, i32)> {
 #[cfg(not(windows))]
 pub fn cursor_position() -> Option<(i32, i32)> {
     None
+}
+
+/// Moves the docked strip to the monitor under the cursor after it has stayed there for two checks
+/// (about a second). Returns whether it moved.
+fn follow_cursor_monitor(window: &WebviewWindow, away_ticks: &mut u32) -> bool {
+    let Some((x, y)) = cursor_position() else {
+        return false;
+    };
+    let (Ok(Some(under)), Ok(Some(current))) = (window.monitor_from_point(x as f64, y as f64), window.current_monitor()) else {
+        return false;
+    };
+    if under.position() == current.position() {
+        *away_ticks = 0;
+        return false;
+    }
+    *away_ticks += 1;
+    if *away_ticks < 2 {
+        return false;
+    }
+    *away_ticks = 0;
+    place_strip(window, &under).is_ok()
+}
+
+/// Keeps the strip taking the mouse while the user drags the orb.
+#[tauri::command]
+pub fn set_hit_hold(hold: bool, hit_test: State<'_, Arc<HitTest>>) {
+    hit_test.hold.store(hold, Ordering::SeqCst);
 }
 
 /// The frontend reports where the orb and (when open) the panel are, in logical px.

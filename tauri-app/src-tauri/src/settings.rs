@@ -158,6 +158,19 @@ struct SettingsFile {
     provider: ProviderChoice,
     #[serde(default)]
     vision: VisionSettings,
+    /// Whether the first-run Welcome has been finished.
+    #[serde(default)]
+    onboarded: bool,
+    /// The language "Translate" goes into; empty means the remembered one, else English.
+    #[serde(default)]
+    translate_language: String,
+    /// Where the orb sits on the edge: its centre, as a share of the screen height.
+    #[serde(default = "orb_y_default")]
+    orb_y: f64,
+}
+
+fn orb_y_default() -> f64 {
+    0.3
 }
 
 pub struct SettingsState {
@@ -165,6 +178,9 @@ pub struct SettingsState {
     pub trigger: Arc<Mutex<Trigger>>,
     pub provider: Mutex<ProviderChoice>,
     vision: Mutex<VisionSettings>,
+    onboarded: Mutex<bool>,
+    translate_language: Mutex<String>,
+    orb_y: Mutex<f64>,
 }
 
 impl SettingsState {
@@ -184,13 +200,36 @@ impl SettingsState {
             .filter(|trigger| trigger.validate().is_ok())
             .unwrap_or_default();
         let provider = file.as_ref().map(|file| file.provider).unwrap_or_default();
+        let onboarded = file.as_ref().is_some_and(|file| file.onboarded);
+        let translate_language = file.as_ref().map(|file| file.translate_language.clone()).unwrap_or_default();
+        let orb_y = file.as_ref().map_or(orb_y_default(), |file| file.orb_y.clamp(0.05, 0.95));
         let vision = file.map(|file| file.vision).unwrap_or_default();
         Self {
             path,
             trigger: Arc::new(Mutex::new(trigger)),
             provider: Mutex::new(provider),
             vision: Mutex::new(vision),
+            onboarded: Mutex::new(onboarded),
+            translate_language: Mutex::new(translate_language),
+            orb_y: Mutex::new(orb_y),
         }
+    }
+
+    pub fn onboarded(&self) -> bool {
+        *self.onboarded.lock().unwrap()
+    }
+
+    pub fn set_onboarded(&self) -> Result<(), String> {
+        *self.onboarded.lock().unwrap() = true;
+        self.save()
+    }
+
+    pub fn translate_language(&self) -> String {
+        self.translate_language.lock().unwrap().clone()
+    }
+
+    pub fn orb_y(&self) -> f64 {
+        *self.orb_y.lock().unwrap()
     }
 
     /// The vision endpoint's base URL and model.
@@ -211,6 +250,9 @@ impl SettingsState {
             trigger: *self.trigger.lock().unwrap(),
             provider: *self.provider.lock().unwrap(),
             vision: self.vision.lock().unwrap().clone(),
+            onboarded: *self.onboarded.lock().unwrap(),
+            translate_language: self.translate_language.lock().unwrap().clone(),
+            orb_y: *self.orb_y.lock().unwrap(),
         };
         let text = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
         std::fs::write(path, text).map_err(|err| format!("Couldn't save settings: {err}"))
@@ -251,6 +293,32 @@ pub fn set_vision_settings(
         return Err("Enter a model name.".into());
     }
     *state.vision.lock().unwrap() = VisionSettings { base_url: base_url.into(), model: model.into() };
+    state.save()
+}
+
+#[tauri::command]
+pub fn get_translate_language(state: State<'_, SettingsState>) -> String {
+    state.translate_language()
+}
+
+#[tauri::command]
+pub fn set_translate_language(state: State<'_, SettingsState>, language: String) -> Result<(), String> {
+    let language: String = language.trim().chars().take(40).collect();
+    *state.translate_language.lock().unwrap() = language;
+    state.save()
+}
+
+#[tauri::command]
+pub fn get_orb_y(state: State<'_, SettingsState>) -> f64 {
+    state.orb_y()
+}
+
+#[tauri::command]
+pub fn set_orb_y(state: State<'_, SettingsState>, y: f64) -> Result<(), String> {
+    if !y.is_finite() {
+        return Err("Invalid position.".into());
+    }
+    *state.orb_y.lock().unwrap() = y.clamp(0.05, 0.95);
     state.save()
 }
 

@@ -79,7 +79,15 @@ The one thing Aside keeps beyond a session. It removes the friction of repeating
   4. Drag the orb onto a region to capture it.
   5. Memory: flags, the curator, and a memory page in Settings.
 - **v2 (built 23 Nov 2026):** show me. For where-is and how-to questions about a captured region, the answer lights up the things to click on the real screen, in order: a spark from the orb and a halo that hugs each element, with a short label. Clicking the lit element moves on to the next step. Points only land inside what the user captured.
-- **Later:** voice (push-to-talk, optional).
+- **v3 (now): ready for other people.** Everything a stranger needs to install Aside and trust it:
+  1. A Windows installer, then auto-update.
+  2. First-run setup: the trigger, a key, and a short demo of selection and capture.
+  3. A privacy screen that says what is sent where (selection, captures, memory).
+  4. Settings restyled to match the panel.
+  5. Polish: the panel folds into the orb on close, the orb can be dragged along the edge and remembers where, a concerned mood, a "translate to" language, and the strip follows the monitor in use.
+  6. A download link on the website.
+- **v4:** voice (push-to-talk, optional).
+- **Later:** follow-along guidance for show me (re-checking the captured area after each click, with a visible "guiding" indicator and an obvious stop).
 - **Out:** looking at the screen without being asked (active-window capture, background watching), proactive suggestions, and acting on the user's behalf.
 
 ## Brand Commitments

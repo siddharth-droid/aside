@@ -538,3 +538,302 @@
 .chip:disabled:hover {
   background: var(--fill);
 }
+
+/* ---------- Settings and Welcome (docs/design.md, "Settings") ---------- */
+
+:root[data-window="settings"] body,
+:root[data-window="welcome"] body {
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+:root[data-window="settings"] body {
+  overflow-y: auto;
+}
+.set-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 20px 20px 28px;
+}
+.set-title {
+  margin: 0 0 8px 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.set-card {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 9px 14px;
+}
+.set-card > * + .set-row {
+  border-top: 1px solid var(--line);
+}
+.set-row--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.set-row--stack .set-controls {
+  width: 100%;
+}
+.set-label {
+  color: var(--title);
+  font-size: 13.5px;
+  line-height: 19px;
+}
+.set-detail {
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+.set-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+.set-hint {
+  margin: 8px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+.set-error {
+  padding: 0 14px 10px;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 17px;
+}
+.set-button {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--title);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease), opacity 150ms var(--ease);
+}
+.set-button:hover {
+  background: var(--fill-strong);
+}
+.set-button--primary,
+.set-button--primary:hover {
+  background: var(--title);
+  color: var(--surface);
+}
+.set-button--primary:hover {
+  opacity: 0.88;
+}
+.set-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.set-button:focus-visible,
+.set-switch:focus-visible,
+.set-segmented button:focus-visible {
+  outline: 2px solid var(--caret);
+  outline-offset: 1px;
+}
+.set-field {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  outline: none;
+  background: var(--fill);
+  color: var(--title);
+  font-size: 13px;
+  transition: box-shadow 150ms var(--ease), background-color 150ms var(--ease);
+}
+.set-field::placeholder {
+  color: var(--muted);
+}
+.set-field:focus {
+  box-shadow: 0 0 0 2px var(--caret);
+}
+.set-field--plain {
+  padding: 0 8px;
+  margin-left: -8px;
+  background: transparent;
+}
+.set-field--plain:focus {
+  background: var(--fill);
+}
+.set-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+  cursor: pointer;
+  transition: background-color 200ms var(--ease);
+}
+.set-switch span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: translate 200ms var(--ease);
+}
+.set-switch[aria-checked="true"] {
+  background: var(--caret);
+}
+.set-switch[aria-checked="true"] span {
+  translate: 16px 0;
+}
+.set-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+.set-segmented button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.set-segmented button[aria-checked="true"] {
+  background: var(--raised);
+  box-shadow: 0 1px 2px var(--shadow-contact), 0 0 0 1px var(--line);
+  color: var(--title);
+}
+.set-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--title);
+  font-family: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.set-kbd--large {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.set-privacy {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.set-privacy dt {
+  color: var(--title);
+  font-size: 13px;
+  font-weight: 500;
+}
+.set-privacy dd {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 24px 32px 20px;
+}
+.welcome-orb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  margin-bottom: 12px;
+}
+.welcome section {
+  flex: 1;
+  overflow-y: auto;
+}
+.welcome h1 {
+  margin: 0 0 8px;
+  color: var(--title);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.welcome p {
+  margin: 0 0 16px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 21px;
+}
+.welcome-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.welcome-privacy {
+  padding: 14px;
+}
+.welcome-try {
+  display: grid;
+  gap: 14px;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 21px;
+}
+.welcome-try blockquote {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--caret);
+  border-radius: 0 8px 8px 0;
+  background: var(--fill);
+  color: var(--title);
+  user-select: text;
+}
+.welcome-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 16px;
+}
+.welcome-dots {
+  display: flex;
+  gap: 6px;
+}
+.welcome-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fill-strong);
+  transition: background-color 200ms var(--ease);
+}
+.welcome-dots span[data-on] {
+  background: var(--title);
+}

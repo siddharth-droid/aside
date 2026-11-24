@@ -183,10 +183,11 @@ struct ErrorPayload {
 }
 
 /// What the user asked for, turned into the message the model sees.
-fn compose(question: &str, selection: Option<&str>, action: Option<&str>, has_image: bool) -> String {
+fn compose(question: &str, selection: Option<&str>, action: Option<&str>, has_image: bool, language: &str) -> String {
     let instruction = match action {
         Some("explain") if has_image => "Explain what this shows, briefly.".to_string(),
         Some("explain") => "Explain this briefly.".to_string(),
+        Some("translate") if !language.trim().is_empty() => format!("Translate this into {}. If it's already in {}, translate it into English instead. Reply with only the translation, no tags other than the mood tag.", language.trim(), language.trim()),
         Some("translate") => "Translate this into the user's preferred language if you know it, otherwise English. If it's already in that language, translate it into English instead. Reply with only the translation, no tags other than the mood tag.".to_string(),
         Some("rewrite") => "Rewrite this so it reads clearly and naturally, keeping its meaning, tone and language. Reply with only the rewritten text, no tags other than the mood tag.".to_string(),
         _ => question.trim().to_string(),
@@ -211,7 +212,8 @@ pub async fn ask(
     } else {
         None
     };
-    let content = compose(&text, selection.as_deref(), action.as_deref(), image.is_some());
+    let language = app.state::<crate::settings::SettingsState>().translate_language();
+    let content = compose(&text, selection.as_deref(), action.as_deref(), image.is_some(), &language);
     state.generation.fetch_add(1, Ordering::SeqCst);
 
     let history = {
@@ -352,15 +354,16 @@ mod tests {
 
     #[test]
     fn wraps_the_selection_around_the_question() {
-        let message = compose("what is this?", Some("  E_ACCESSDENIED  "), None, false);
+        let message = compose("what is this?", Some("  E_ACCESSDENIED  "), None, false, "");
         assert!(message.contains("<selection>\nE_ACCESSDENIED\n</selection>"));
         assert!(message.ends_with("what is this?"));
     }
 
     #[test]
     fn actions_replace_the_question() {
-        let message = compose("", Some("Hola"), Some("translate"), false);
+        let message = compose("", Some("Hola"), Some("translate"), false, "");
         assert!(message.contains("Translate this"));
-        assert_eq!(compose("hi", None, None, false), "hi");
+        assert!(compose("", Some("Hola"), Some("translate"), false, "German").contains("into German"));
+        assert_eq!(compose("hi", None, None, false, ""), "hi");
     }
 }

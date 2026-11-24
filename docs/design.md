@@ -1,6 +1,6 @@
 # Design spec: Aside popup ("Island")
 
-Follow this file for all UI work. If something here conflicts with a request, ask before changing it. Settings is not covered; it keeps its own styling until it is restyled.
+Follow this file for all UI work. If something here conflicts with a request, ask before changing it. Settings and the first-run Welcome window follow the "Settings and Welcome" section below.
 
 This file is the source of truth for values. It started from the Island v2 playground (since removed); where it differed from the playground, the difference was deliberate and is marked **(changed)**.
 
@@ -18,7 +18,7 @@ A quick-answer popup summoned over whatever the user is doing. They ask, read, a
 
 ## Stack
 
-Tailwind CSS v4, Motion (`motion/react`, LazyMotion + `domAnimation`), lucide-react icons, react-markdown + remark-gfm. Fonts: Geist via `@fontsource-variable/geist` (bundled, never fetched); Georgia and Cascadia Mono from Windows. No other UI or animation libraries. Exception, Settings only: UI SDK (`@ui-sdk/react`, beta) for the AI provider Select, as a trial. Exception, mascot only: React Three Fiber (`@react-three/fiber`, on the existing `three`) for the Aside orb, specified in `docs/mascot.md`. It replaced the shader orb (ORB-06) as the popup's face on 21 Nov 2026.
+Tailwind CSS v4, Motion (`motion/react`, LazyMotion + `domAnimation`), lucide-react icons, react-markdown + remark-gfm. Fonts: Geist via `@fontsource-variable/geist` (bundled, never fetched); Georgia and Cascadia Mono from Windows. No other UI or animation libraries. Exception, mascot only: React Three Fiber (`@react-three/fiber`, on the existing `three`) for the Aside orb, specified in `docs/mascot.md`. It replaced the shader orb (ORB-06) as the popup's face on 21 Nov 2026.
 
 ## Looks and theme
 
@@ -198,6 +198,18 @@ Code: `src/Points.tsx`, `src-tauri/src/points.rs`, the `[point: …]` tag in `sr
 - They light up on the real screen in a full-screen overlay that is always click-through and never takes focus. The current step gets the spark-and-halo from `docs/mascot.md` and a dark pill label under it (above it near the bottom of the screen): a numbered amber dot when there are several steps, then the label. Later steps wait as faint numbered outlines; finished ones fade.
 - Clicking inside the current step (within 8px) moves on; after the last one the halos fade after 700ms. The panel shows a step bar under the answer: "Step 2 of 3 · click the lit item to go on", with Back (Ctrl ↑) and Next (Ctrl ↓) chips.
 - Points clear on a new question, New chat, or when the panel closes.
+
+### Settings and Welcome **(new, 24 Nov 2026; PRODUCT.md v3)**
+
+Code: `src/Settings.tsx`, `src/Welcome.tsx`, `src/components/settings/`.
+
+- Same tokens and looks as the panel (Paper/Ink, following the Windows app mode). The window background is `--surface`.
+- **Settings** is one scrolling page of sections, max 560px wide, 20px padding, 22px between sections: Shortcut, Answers (model, keys, translate-to), Screen captures, Memory, What is sent where.
+- **Section:** a title in `--muted` 12.5px/500, then a card (`--raised`, 12px radius, a 1px `--line` ring) of rows, then an optional hint in `--muted` 12px.
+- **Row:** min 48px tall, 9px 14px padding, label in `--title` 13.5px with an optional detail line in `--muted` 12px; controls at the right, or below for fields (stacked). Rows are split by 1px `--line` hairlines.
+- **Controls:** buttons 30px tall, 8px radius, `--fill` (hover `--fill-strong`); one primary per row at most, `--title` on `--surface`. Fields 30px, `--fill`, a 2px `--caret` focus ring. Switch 38×22 in `--caret` when on. Segmented control for 2 to 3 options (replaces the UI SDK select). Shortcuts show as `kbd` chips.
+- **Keys:** saved keys say "Saved in Windows Credential Manager" with Replace and Remove; missing keys show a password field, Save, and "Get a key" (opens the provider's page).
+- **Welcome** (first run only): the orb (88px) at the top, then five short steps: Meet Aside ("Keep working. Ask Aside."), Shortcut, Key (skippable), What is sent where, Try it (a sample sentence to select and translate). Step dots at the bottom left; Back and the primary Continue/Done at the right.
 
 ### Error
 

@@ -8,6 +8,7 @@ mod selection;
 mod settings;
 #[cfg(windows)]
 mod trigger;
+mod updates;
 
 use std::sync::Arc;
 #[cfg(windows)]
@@ -89,6 +90,33 @@ fn replace_selection(app: AppHandle, text: String) {
     std::thread::spawn(move || selection::paste(target, &text));
 }
 
+const WELCOME_LABEL: &str = "welcome";
+
+/// Opens the first-run Welcome (also from the tray's "Getting started").
+fn open_welcome(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(WELCOME_LABEL) {
+        window.unminimize()?;
+        return window.set_focus();
+    }
+    WebviewWindowBuilder::new(app, WELCOME_LABEL, WebviewUrl::default())
+        .title("Welcome to Aside")
+        .inner_size(520.0, 600.0)
+        .resizable(false)
+        .center()
+        .build()?;
+    Ok(())
+}
+
+/// The user finished the Welcome: don't show it again.
+#[tauri::command]
+async fn finish_welcome(app: AppHandle) -> Result<(), String> {
+    app.state::<settings::SettingsState>().set_onboarded()?;
+    if let Some(window) = app.get_webview_window(WELCOME_LABEL) {
+        window.close().map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 /// Async: creating a window inside a synchronous command deadlocks the main thread on Windows.
 #[tauri::command]
 async fn open_settings_window(app: AppHandle) -> Result<(), String> {
@@ -102,7 +130,7 @@ fn open_settings(app: &AppHandle) -> tauri::Result<()> {
     }
     let window = WebviewWindowBuilder::new(app, settings::SETTINGS_LABEL, WebviewUrl::default())
         .title("Aside settings")
-        .inner_size(420.0, 680.0)
+        .inner_size(540.0, 720.0)
         .resizable(false)
         .center()
         .build()?;
@@ -128,6 +156,8 @@ pub fn run() {
     let _ = dotenvy::dotenv();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::UpdateState::default())
         .manage(ai::AiState::new())
         .manage(popup::HitTest::new())
         .manage(capture::CaptureState::new())
@@ -137,6 +167,14 @@ pub fn run() {
             open_settings_window,
             summon_command,
             replace_selection,
+            finish_welcome,
+            updates::get_update_info,
+            updates::install_update,
+            popup::set_hit_hold,
+            settings::get_translate_language,
+            settings::set_translate_language,
+            settings::get_orb_y,
+            settings::set_orb_y,
             capture::start_capture,
             capture::cancel_capture,
             capture::finish_capture,
@@ -197,6 +235,10 @@ pub fn run() {
             app.state::<Arc<popup::HitTest>>().start(&popup);
             capture::create_window(app.handle())?;
             points::create_window(app.handle())?;
+            updates::start(app.handle());
+            if !app.state::<settings::SettingsState>().onboarded() {
+                open_welcome(app.handle())?;
+            }
 
             let popup_handle = popup.clone();
             let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());
@@ -210,8 +252,9 @@ pub fn run() {
 
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+            let welcome_item = MenuItem::with_id(app, "welcome", "Getting started", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &settings_item, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &settings_item, &welcome_item, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
@@ -221,6 +264,9 @@ pub fn run() {
                     }
                     "settings" => {
                         let _ = open_settings(app);
+                    }
+                    "welcome" => {
+                        let _ = open_welcome(app);
                     }
                     "quit" => app.exit(0),
                     _ => {}

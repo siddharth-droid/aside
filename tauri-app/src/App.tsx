@@ -59,7 +59,8 @@ function useDarkLook() {
 }
 
 /** Where the orb is docked: its centre, as a share of the screen height. */
-const ORB_Y = "30%";
+/** Where the orb sits on the edge by default: its centre, as a share of the screen height. */
+const ORB_Y_DEFAULT = 0.3;
 const ORB_SIZE = 64;
 
 /**
@@ -108,7 +109,15 @@ function App() {
   const contextRef = useRef(context);
   contextRef.current = context;
   const captureAt = useRef(0);
-  const orbDrag = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  // A drag on the orb: mostly vertical moves it along the edge; anything else starts a capture.
+  const orbDrag = useRef<{ x: number; y: number; from: number; mode: "move" | "capture" | null } | null>(null);
+  const [orbY, setOrbY] = useState(ORB_Y_DEFAULT);
+  useEffect(() => {
+    invoke<number>("get_orb_y").then(setOrbY, () => {});
+  }, []);
+  useEffect(() => {
+    document.documentElement.style.setProperty("--home-orb-y", `${orbY * 100}vh`);
+  }, [orbY]);
   // "Show me": the steps lit up on screen from the latest answer about a capture.
   const [steps, setSteps] = useState<{ index: number; count: number } | null>(null);
   // Width of the bar's button hint while it shows; the input fades out underneath it.
@@ -480,7 +489,7 @@ function App() {
         {/* Aside's home: docked half past the screen edge, out beside the panel when summoned. */}
         <AsideOrb
           placement="edge"
-          top={ORB_Y}
+          top={`${orbY * 100}%`}
           size={ORB_SIZE}
           mood={vis === "hidden" ? "idle" : ORB_MOOD[expression]}
           docked={vis === "hidden" || vis === "closing"}
@@ -489,25 +498,45 @@ function App() {
             "data-hit": true,
             role: "button",
             "aria-label": vis === "hidden" ? "Open Aside" : "Close Aside",
-            // Click summons or closes; dragging the orb away starts a capture (drag-to-ask).
+            // Click summons or closes. Drag up or down to move the orb along the edge (remembered);
+            // drag away from the edge to capture part of the screen (drag-to-ask).
             onPointerDown: (e) => {
-              orbDrag.current = { x: e.clientX, y: e.clientY, dragged: false };
+              orbDrag.current = { x: e.clientX, y: e.clientY, from: orbY, mode: null };
               e.currentTarget.setPointerCapture(e.pointerId);
+              // Keep the strip taking the mouse while dragging, even off the orb's last known spot.
+              invoke("set_hit_hold", { hold: true });
             },
             onPointerMove: (e) => {
               const drag = orbDrag.current;
-              if (!drag || drag.dragged) return;
-              if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > DRAG_PX) {
-                drag.dragged = true;
-                invoke("start_capture");
+              if (!drag || drag.mode === "capture") return;
+              const dx = e.clientX - drag.x;
+              const dy = e.clientY - drag.y;
+              if (!drag.mode) {
+                if (Math.hypot(dx, dy) <= DRAG_PX) return;
+                drag.mode = Math.abs(dy) > Math.abs(dx) * 1.2 ? "move" : "capture";
+                if (drag.mode === "capture") {
+                  invoke("set_hit_hold", { hold: false });
+                  invoke("start_capture");
+                  return;
+                }
               }
+              setOrbY(Math.min(0.92, Math.max(0.08, drag.from + dy / window.innerHeight)));
             },
             onPointerUp: () => {
               const drag = orbDrag.current;
               orbDrag.current = null;
-              if (drag?.dragged) return;
+              invoke("set_hit_hold", { hold: false });
+              if (drag?.mode === "move") {
+                invoke("set_orb_y", { y: orbY });
+                return;
+              }
+              if (drag?.mode === "capture") return;
               if (visRef.current === "hidden") invoke("summon_command");
               else close();
+            },
+            onPointerCancel: () => {
+              orbDrag.current = null;
+              invoke("set_hit_hold", { hold: false });
             },
           }}
         />

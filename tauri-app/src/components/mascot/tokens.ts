@@ -1,8 +1,8 @@
 // Values from docs/mascot.md. Change them there first.
 
-export type Mood = "idle" | "happy" | "curious" | "thinking" | "screenshot";
+export type Mood = "idle" | "happy" | "curious" | "thinking" | "concerned" | "screenshot";
 export type Look = "paper" | "ink";
-export const MOODS: Mood[] = ["idle", "happy", "curious", "thinking", "screenshot"];
+export const MOODS: Mood[] = ["idle", "happy", "curious", "thinking", "concerned", "screenshot"];
 
 export type Point = { x: number; y: number };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -34,6 +34,7 @@ export const MOOD: Record<Mood, MoodSpec> = {
   happy: { center: "#fff1c9", edge: "#ff9e6b", brightness: 1.25, eyes: { oval: 0, arch: 1, closed: 0 }, rightEye: 1, tilt: 0, gaze: { x: 0, y: 0 }, swirl: 0, blinks: false, spread: 1.9 },
   curious: { center: "#c4f5ec", edge: "#4fc4bb", brightness: 1, eyes: OVAL, rightEye: 1.25, tilt: -8, gaze: { x: 0.6, y: 0.1 }, swirl: 0, blinks: true, spread: 1 },
   thinking: { center: "#f2c98a", edge: "#c9894a", brightness: 0.6, eyes: OVAL, rightEye: 1, tilt: 0, gaze: { x: 0.35, y: 1 }, swirl: 1, blinks: false, spread: 0.9 },
+  concerned: { center: "#d3ddeb", edge: "#7d93b8", brightness: 0.8, eyes: OVAL, rightEye: 0.92, tilt: 5, gaze: { x: -0.25, y: -0.55 }, swirl: 0, blinks: true, spread: 0.9 },
   screenshot: { center: "#ffb8a8", edge: "#ff7f6e", brightness: 1.1, eyes: { oval: 0, arch: 0, closed: 1 }, rightEye: 1, tilt: 0, gaze: { x: 0, y: 0 }, swirl: 0, blinks: false, spread: 1.25 },
 };
 

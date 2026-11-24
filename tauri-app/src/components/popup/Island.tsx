@@ -16,6 +16,8 @@ export type Shape = "pill" | "orb" | "panel";
 const BAR = 56;
 const ORB = 64;
 const DROP = 12;
+/** From the shrunk panel's centre to the floating orb's centre: the panel gap plus both halves. */
+const FOLD_X = 16 + ORB / 2 + ORB / 2;
 const PANEL_W = 420;
 
 type Props = {
@@ -160,6 +162,7 @@ export function Island(props: Props) {
     anims.current = [
       animate(W, ORB, { ...motion.snappy, delay: motion.closeShrinkDelay }),
       animate(H, ORB, { ...motion.snappy, delay: motion.closeShrinkDelay }),
+      animate(X, FOLD_X, { ...motion.snappy, delay: motion.closeShrinkDelay }),
       animate(scale, motion.evaporateScale, motion.evaporate),
       animate(opacity, 0, motion.evaporate),
     ];

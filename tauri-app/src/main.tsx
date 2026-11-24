@@ -3,21 +3,18 @@ import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import Settings from "./Settings";
+import Welcome from "./Welcome";
 import Capture from "./Capture";
 import Points from "./Points";
 import "./index.css";
 
 const label = getCurrentWindow().label;
-const isSettings = label === "settings";
-const isCapture = label === "capture";
-const isPointer = label === "pointer";
+const root = document.documentElement;
+const overlay = label === "capture" || label === "pointer";
+// The strip is "popup"; Settings and Welcome share the panel's look.
+root.dataset.window = label === "settings" || label === "welcome" || overlay ? label : "popup";
 
-if (isCapture || isPointer) {
-  document.documentElement.dataset.window = label;
-} else if (!isSettings) {
-  const root = document.documentElement;
-  root.dataset.window = "popup";
-
+if (!overlay) {
   const setTheme = (dark: boolean, live: boolean) => {
     const next = dark ? "dark" : "light";
     if (root.dataset.theme === next) return;
@@ -43,6 +40,11 @@ if (isCapture || isPointer) {
   reduce.addEventListener("change", setReduce);
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isSettings ? <Settings /> : isCapture ? <Capture /> : isPointer ? <Points /> : <App />}</React.StrictMode>,
-);
+const page = {
+  settings: <Settings />,
+  welcome: <Welcome />,
+  capture: <Capture />,
+  pointer: <Points />,
+}[label] ?? <App />;
+
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(<React.StrictMode>{page}</React.StrictMode>);
