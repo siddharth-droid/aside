@@ -31,19 +31,19 @@ Tailwind CSS v4, Motion (`motion/react`, LazyMotion + `domAnimation`), lucide-re
 
 | Token | Ink (dark) | Paper (light) | Use |
 |---|---|---|---|
-| `--surface` | `#1b1b1e` with a top sheen `linear-gradient(180deg, rgba(255,255,255,0.045), transparent 70px)` | `#f8f8f9` | The shape's body |
-| `--sheet` | none | `rgba(255,255,255,0.86)`, border 1px `rgba(0,0,0,0.06)` | Paper's inner answer sheet |
-| `--title` | `#f4f4f5` | `#1d1d1f` | Headline, input text |
-| `--ink` | `#d6d6da` | `#1d1d1f` | Answer body |
-| `--muted` | `#8b8b92` | `#6e6e73` | Question line, placeholder **(changed for Paper from `#8a8a90`)**, list markers, Paper's done note **(changed from `#9a9aa0`)** |
-| `--danger` | `#ff5a60` | `#b8501c` **(changed from `#e46a2e` for text contrast)** | Error text |
-| `--danger-mark` | `#ff5a60` | `#e46a2e` | Unused since the error mark became a wince |
-| `--bar` | `#e9f2ff` | `#1d1d1f` | Unused since the face moved onto the orb (the face is always white) |
-| `--caret` | `#9fc8ff` | `#1a7fd4` | Caret, focus ring |
-| `--link` | `#9fc8ff` | `#1668b0` **(changed from `#1a7fd4` for text contrast)** | Links |
-| `--code-bg` | `rgba(255,255,255,0.05)` + inset 1px `rgba(255,255,255,0.06)` | `#f3f3f5` + inset 1px `rgba(0,0,0,0.04)` | Code blocks |
-| `--fill` | `rgba(255,255,255,0.06)` | `rgba(0,0,0,0.045)` | Icon button hover, inline code |
-| `--fill-strong` | `rgba(255,255,255,0.10)` | `rgba(0,0,0,0.08)` | Icon button pressed |
+| `--surface` | `#111111` with a subtle top sheen `linear-gradient(180deg, rgba(255,255,255,0.03), transparent 64px)` | `#f7f6f3` | The shape's body |
+| `--sheet` | none | none (single unified surface separated by a 1px `--line`) | Answer area |
+| `--title` | `#f4f4f2` | `#111111` | Headline, input text |
+| `--ink` | `#d4d4d1` | `#2b2b2b` | Answer body |
+| `--muted` | `#858582` | `#767572` | Question line, placeholder, list markers, selection excerpt |
+| `--danger` | `#e56b55` | `#b43c20` | Error text |
+| `--danger-mark` | `#e56b55` | `#b43c20` | Unused since the error mark became a wince |
+| `--bar` | `#f4f4f2` | `#111111` | Unused since the face moved onto the orb |
+| `--caret` | `#f4f4f2` | `#111111` | Caret (monochrome, zero blue) |
+| `--link` | `#f4f4f2` | `#111111` | Links (monochrome, underlined) |
+| `--code-bg` | `rgba(255,255,255,0.045)` + inset 1px `rgba(255,255,255,0.07)` | `rgba(17,17,17,0.04)` + inset 1px `rgba(17,17,17,0.06)` | Code blocks |
+| `--fill` | `rgba(255,255,255,0.055)` | `rgba(17,17,17,0.045)` | Icon button hover, inline code |
+| `--fill-strong` | `rgba(255,255,255,0.10)` | `rgba(17,17,17,0.09)` | Icon button pressed |
 
 ### Edge and shadow **(changed: stronger, and sized to fit the window)**
 
@@ -180,15 +180,14 @@ Code: `src/components/popup/Presence.tsx`, using `src/components/mascot` (spec: 
 | curious, surprised | curious |
 | unsure, concerned, annoyed, wince | idle for now: the orb has no negative mood yet; the shape's shake carries the error |
 
-### Context, actions and capture **(new, 21 Nov 2026; PRODUCT.md v1 items 2 to 4)**
+### Context, auto-infer and capture **(updated, 25 Nov 2026)**
 
 Code: `src/components/popup/Context.tsx`, `src/Capture.tsx`, `src-tauri/src/selection.rs`, `src-tauri/src/capture.rs`.
 
-- **Context card:** when the user summons with text selected, or after a capture, the panel opens with a card at the bottom of the sheet: a label ("Your selection" / "Your capture"), the excerpt (3 lines, `--text-meta`, a 2px `--line` rule on the left) or the thumbnail (max 160px tall), and an × that drops it. The placeholder becomes "Ask about the selection" / "Ask about the capture".
-- **Actions (chips):** Explain (Enter with nothing typed), Translate (Ctrl T), Rewrite (Ctrl R); a capture offers Explain only. Then "or type a question" in `--muted`. Chips: 28px tall, fully rounded, `--fill` (hover `--fill-strong`), `--title` text, the key in `--muted` 11px.
-- **Asked turns** show the excerpt (2 lines) or thumbnail above the question label; the label is the question, or "Explain the selection" and so on.
-- **Answer actions:** under the latest finished answer: Copy (Ctrl Shift C), and Replace selection (Ctrl Enter) when the question came from a selection. Replace pastes into the user's app and closes the panel. These replace the old "Answered · ready for a follow-up" note.
-- **Capture:** dragging the orb more than 8px, or the bar's Capture button, opens a full-screen overlay: a 22% dim, a crosshair, and the hint "Drag over what you want to ask about · Esc to cancel" in a dark pill at the top. While drawing, the box is clear (everything else stays dimmed) and framed by the screenshot brackets from `docs/mascot.md` (3px). Esc, a click, or a box under 8px cancels.
+- **Context preview:** when the user summons with text selected, or after a capture, the panel shows a single quiet 2-line muted excerpt (no vertical left quote bar, no card chrome, no action chips) or thumbnail below a 1px `--line`, with an × to drop it. The placeholder becomes "Press Enter, or ask anything".
+- **Auto-infer:** pressing Enter with nothing typed lets Aside infer the most helpful response (translate foreign text, explain/fix code or errors, clarify rough writing, or explain briefly). Typing overrides inference directly.
+- **Answer actions:** under the latest finished answer: quiet inline `Replace` (`Ctrl ↵`, when the question came from a selection) and `Copy` (`Ctrl ⇧ C`). Replace pastes into the user's app and closes the panel.
+- **Capture:** dragging the orb more than 8px, or the bar's Capture button, opens a full-screen overlay: a 24% dim, a crosshair, and the hint "Drag over what you want to ask about · Esc to cancel" in a dark pill at the top. While drawing, the box is clear (everything else stays dimmed) and framed by the screenshot brackets from `docs/mascot.md` (3px). Esc, a click, or a box under 8px cancels.
 
 ### Show me **(new, 23 Nov 2026; PRODUCT.md v2)**
 

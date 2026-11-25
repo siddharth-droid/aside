@@ -1,12 +1,14 @@
-import { AboutSection, AiSection, CaptureSection, MemorySection, PrivacySection, ShortcutSection } from "@/components/settings/sections";
+import { AboutSection, GeneralSection, MemorySection, ModelSection, PrivacySection } from "@/components/settings/sections";
 
-/** Aside's settings, in the panel's language (docs/design.md, "Settings"). */
 function Settings() {
   return (
     <main className="set-page">
-      <ShortcutSection />
-      <AiSection />
-      <CaptureSection />
+      <header className="set-header">
+        <h1>Settings</h1>
+        <span>Aside</span>
+      </header>
+      <ModelSection />
+      <GeneralSection />
       <MemorySection />
       <PrivacySection />
       <AboutSection />

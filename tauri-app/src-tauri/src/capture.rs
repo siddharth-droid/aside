@@ -132,8 +132,10 @@ pub fn finish_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>, regio
         // Let the overlay disappear from the screen before grabbing it.
         std::thread::sleep(Duration::from_millis(150));
         let Some(rgb) = grab(x, y, width, height) else {
+            crate::diag::error(format!("capture failed ({width}x{height})"));
             return;
         };
+        crate::diag::info(format!("captured {width}x{height}"));
         let (image, w, h) = shrink(&rgb, width, height, MAX_SIDE);
         let (thumb, tw, th) = shrink(&rgb, width, height, THUMB_SIDE);
         let (Some(png), Some(thumb_png)) = (encode_png(&image, w, h), encode_png(&thumb, tw, th)) else {

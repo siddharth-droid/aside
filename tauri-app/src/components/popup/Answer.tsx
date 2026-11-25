@@ -38,7 +38,7 @@ const components: Components = {
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
   ul: ({ children }) => <ul className={`${block} list-disc pl-list-indent marker:text-muted [li_&]:my-0`}>{children}</ul>,
   ol: ({ children }) => <ol className={`${block} list-decimal pl-list-indent marker:text-muted [li_&]:my-0`}>{children}</ol>,
-  blockquote: ({ children }) => <blockquote className={`${block} border-l pl-3 text-muted`}>{children}</blockquote>,
+  blockquote: ({ children }) => <blockquote className={`${block} text-muted`}>{children}</blockquote>,
   hr: () => <hr className="my-4 border-t" />,
   strong: ({ children }) => <strong className="font-semibold text-title">{children}</strong>,
   a: ({ href, children }) => (
@@ -66,7 +66,7 @@ const components: Components = {
 
 const headlineComponents: Components = { ...components, p: ({ children }) => <p className="headline">{children}</p> };
 
-export function Answer({ text, complete }: { text: string; complete: boolean }) {
+export function Answer({ text }: { text: string; complete?: boolean }) {
   const { headline, rest } = splitHeadline(text);
   return (
     <div className="group/answer">
@@ -79,15 +79,6 @@ export function Answer({ text, complete }: { text: string; complete: boolean }) 
         <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeWords]} components={components}>
           {rest}
         </Markdown>
-      )}
-      {complete && (
-        <div className="mt-1 flex justify-end">
-          <CopyButton
-            label="Copy answer"
-            getText={() => text}
-            className="opacity-0 group-hover/answer:opacity-100 has-focus-visible:opacity-100"
-          />
-        </div>
       )}
     </div>
   );

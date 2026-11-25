@@ -1,0 +1,3 @@
+# Voice: building whisper-rs needs CMake and libclang (its bundled bindings are generated on Linux
+# and don't fit Windows). Point to them with the CMAKE and LIBCLANG_PATH environment variables if
+# they aren't on PATH.

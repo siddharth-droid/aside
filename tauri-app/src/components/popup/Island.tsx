@@ -13,12 +13,12 @@ import * as motion from "@/lib/motion";
 export type Visibility = "hidden" | "arriving" | "open" | "closing";
 export type Shape = "pill" | "orb" | "panel";
 
-const BAR = 56;
+const BAR = 52;
 const ORB = 64;
 const DROP = 12;
 /** From the shrunk panel's centre to the floating orb's centre: the panel gap plus both halves. */
 const FOLD_X = 16 + ORB / 2 + ORB / 2;
-const PANEL_W = 420;
+const PANEL_W = 408;
 
 type Props = {
   vis: Visibility;
@@ -90,7 +90,7 @@ export function Island(props: Props) {
     const w = W.get();
     const h = H.get();
     const round = Math.min(w, h) / 2;
-    const flat = h <= BAR ? h / 2 : 28 + (panelRadius - 28) * Math.min(1, (h - BAR) / 64);
+    const flat = h <= BAR ? h / 2 : 26 + (panelRadius - 26) * Math.min(1, (h - BAR) / 64);
     const k = Math.max(0, Math.min(1, (w - ORB) / 32));
     return round + (flat - round) * k;
   });

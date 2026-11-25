@@ -1,14 +1,17 @@
 mod ai;
 mod capture;
 mod credentials;
+mod diag;
 mod memory;
 mod points;
 mod popup;
 mod selection;
 mod settings;
+mod speech;
 #[cfg(windows)]
 mod trigger;
 mod updates;
+mod voice;
 
 use std::sync::Arc;
 #[cfg(windows)]
@@ -45,6 +48,10 @@ fn summon_with_selection(app: &AppHandle) {
 
 /// Opens the panel out of the docked orb, on the monitor under the cursor.
 pub(crate) fn summon(app: &AppHandle, selection: Option<String>) -> tauri::Result<()> {
+    diag::info(match &selection {
+        Some(text) => format!("summoned with a selection ({} chars)", text.chars().count()),
+        None => "summoned".to_string(),
+    });
     let Some(window) = app.get_webview_window(POPUP_LABEL) else {
         return Ok(());
     };
@@ -84,6 +91,7 @@ fn summon_command(app: AppHandle) {
 /// Pastes an answer over the user's selection in the app they came from, and closes the panel.
 #[tauri::command]
 fn replace_selection(app: AppHandle, text: String) {
+    diag::info(format!("replacing the selection ({} chars)", text.chars().count()));
     let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());
     hit_test.open.store(false, Ordering::SeqCst);
     let target = hit_test.previous();
@@ -158,6 +166,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::UpdateState::default())
+        .manage(voice::VoiceState::default())
         .manage(ai::AiState::new())
         .manage(popup::HitTest::new())
         .manage(capture::CaptureState::new())
@@ -168,6 +177,14 @@ pub fn run() {
             summon_command,
             replace_selection,
             finish_welcome,
+            voice::get_voice_status,
+            voice::prepare_voice,
+            speech::speak_answer,
+            speech::stop_speaking,
+            settings::get_read_aloud,
+            settings::set_read_aloud,
+            diag::log_frontend,
+            diag::open_log_folder,
             updates::get_update_info,
             updates::install_update,
             popup::set_hit_hold,
@@ -196,6 +213,13 @@ pub fn run() {
             settings::cancel_recording,
             settings::get_provider,
             settings::set_provider,
+            settings::get_ai_config,
+            settings::set_ai_config,
+            settings::get_theme,
+            settings::set_theme,
+            credentials::get_provider_key_status,
+            credentials::save_provider_key,
+            credentials::remove_provider_key,
             credentials::get_deepseek_key_status,
             credentials::save_deepseek_key,
             credentials::remove_deepseek_key,
@@ -207,6 +231,7 @@ pub fn run() {
             credentials::remove_tavily_key
         ])
         .setup(|app| {
+            diag::init(app.handle());
             let settings = settings::SettingsState::load(app.handle());
             #[cfg(windows)]
             let current_trigger = settings.trigger.clone();
@@ -280,7 +305,26 @@ pub fn run() {
                     let main_handle = handle.clone();
                     let _ = handle.run_on_main_thread(move || match event {
                         trigger::Event::Pressed => {
+                            let opening = !main_handle.state::<Arc<popup::HitTest>>().open.load(Ordering::SeqCst);
                             let _ = toggle(&main_handle);
+                            // Push to talk: a tap opens Aside; holding the shortcut past a moment listens.
+                            if opening {
+                                let voice = main_handle.state::<voice::VoiceState>();
+                                voice.held.store(true, Ordering::SeqCst);
+                                let press = voice.press.fetch_add(1, Ordering::SeqCst) + 1;
+                                let app = main_handle.clone();
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(voice::HOLD_TO_TALK);
+                                    let voice = app.state::<voice::VoiceState>();
+                                    if voice.held.load(Ordering::SeqCst) && voice.press.load(Ordering::SeqCst) == press {
+                                        voice::start(&app);
+                                    }
+                                });
+                            }
+                        }
+                        trigger::Event::Released => {
+                            main_handle.state::<voice::VoiceState>().held.store(false, Ordering::SeqCst);
+                            voice::finish(&main_handle);
                         }
                         other => settings::handle_recording_event(&main_handle, other),
                     });

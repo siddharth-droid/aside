@@ -6,6 +6,327 @@ import { Button, ErrorText, Field, Row, Section, Segmented, Switch } from "./ui"
 
 const errorText = (e: unknown) => String(e).replace(/^Error: /, "");
 
+/* ---------- Providers ---------- */
+
+export type ProviderId = "auto" | "openai" | "anthropic" | "gemini" | "deepseek" | "openrouter" | "ollama" | "custom";
+
+export type AiConfig = {
+  provider: ProviderId;
+  model: string;
+  base_url: string;
+  separate_vision: boolean;
+};
+
+type ProviderMeta = {
+  id: Exclude<ProviderId, "auto">;
+  label: string;
+  defaultModel: string;
+  placeholder: string;
+  keyLink?: string;
+  local?: boolean;
+  needsUrl?: boolean;
+  defaultUrl?: string;
+};
+
+export const PROVIDERS: ProviderMeta[] = [
+  { id: "openai", label: "OpenAI", defaultModel: "gpt-4o-mini", placeholder: "sk-proj-…", keyLink: "https://platform.openai.com/api-keys" },
+  { id: "anthropic", label: "Claude", defaultModel: "claude-sonnet-4-5", placeholder: "sk-ant-…", keyLink: "https://console.anthropic.com/settings/keys" },
+  { id: "gemini", label: "Gemini", defaultModel: "gemini-2.5-flash", placeholder: "AIza…", keyLink: "https://aistudio.google.com/apikey" },
+  { id: "deepseek", label: "DeepSeek", defaultModel: "deepseek-chat", placeholder: "sk-…", keyLink: "https://platform.deepseek.com/api_keys" },
+  { id: "openrouter", label: "OpenRouter", defaultModel: "openai/gpt-4o-mini", placeholder: "sk-or-…", keyLink: "https://openrouter.ai/keys" },
+  { id: "ollama", label: "Ollama", defaultModel: "qwen3:8b", placeholder: "http://localhost:11434/v1", local: true, needsUrl: true, defaultUrl: "http://localhost:11434/v1" },
+  { id: "custom", label: "Custom", defaultModel: "gpt-4o-mini", placeholder: "API key (optional for localhost)", needsUrl: true, defaultUrl: "https://api.example.com/v1" },
+];
+
+export function providerMeta(id: ProviderId): ProviderMeta {
+  return PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0];
+}
+
+/* ---------- Reusable Key Row ---------- */
+
+export function ProviderKeyRow({
+  provider,
+  label,
+  placeholder,
+  keyLink,
+  detail,
+  onSaved,
+}: {
+  provider: string;
+  label: string;
+  placeholder?: string;
+  keyLink?: string;
+  detail?: string;
+  onSaved?: () => void;
+}) {
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setEditing(false);
+    setValue("");
+    setError("");
+    invoke<boolean>("get_provider_key_status", { provider }).then(setSaved, (e) => setError(errorText(e)));
+  }, [provider]);
+
+  async function save() {
+    setError("");
+    try {
+      await invoke("save_provider_key", { provider, key: value });
+      setValue("");
+      setSaved(true);
+      setEditing(false);
+      onSaved?.();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function remove() {
+    setError("");
+    try {
+      await invoke("remove_provider_key", { provider });
+      setSaved(false);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  const showField = saved === false || editing;
+  return (
+    <>
+      <Row
+        label={label}
+        detail={saved ? "Saved in Windows Credential Manager" : detail}
+        stack={showField}
+      >
+        {saved && !editing && (
+          <>
+            <Button onClick={() => setEditing(true)}>Replace</Button>
+            <Button className="set-button--ghost" onClick={remove}>
+              Remove
+            </Button>
+          </>
+        )}
+        {showField && (
+          <div className="flex w-full gap-2">
+            <Field
+              type="password"
+              placeholder={placeholder ?? "Paste your API key"}
+              aria-label={`${label}`}
+              value={value}
+              onChange={(e) => setValue(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && value.trim()) save();
+                if (e.key === "Escape" && saved) setEditing(false);
+              }}
+              className="flex-1"
+            />
+            <Button primary onClick={save} disabled={!value.trim()}>
+              Save
+            </Button>
+            {keyLink && !saved && (
+              <Button onClick={() => openUrl(keyLink)}>Get key</Button>
+            )}
+            {saved && editing && (
+              <Button className="set-button--ghost" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        )}
+      </Row>
+      <ErrorText>{error}</ErrorText>
+    </>
+  );
+}
+
+/* ---------- Model & Keys ---------- */
+
+type VisionSettings = { base_url: string; model: string };
+
+export function ModelSection() {
+  const [config, setConfig] = useState<AiConfig | null>(null);
+  const [savedConfig, setSavedConfig] = useState<AiConfig | null>(null);
+  const [vision, setVision] = useState<VisionSettings | null>(null);
+  const [savedVision, setSavedVision] = useState<VisionSettings | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    invoke<AiConfig>("get_ai_config").then(
+      (c) => {
+        const normalized: AiConfig = c.provider === "auto" ? { ...c, provider: "openai" } : c;
+        setConfig(normalized);
+        setSavedConfig(c);
+      },
+      (e) => setError(errorText(e)),
+    );
+    invoke<VisionSettings>("get_vision_settings").then(
+      (v) => {
+        setVision(v);
+        setSavedVision(v);
+      },
+      () => {},
+    );
+  }, []);
+
+  async function persistConfig(next: AiConfig) {
+    setError("");
+    setConfig(next);
+    try {
+      await invoke("set_ai_config", { config: next });
+      setSavedConfig(next);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function persistVision(next: VisionSettings) {
+    setError("");
+    setVision(next);
+    try {
+      await invoke("set_vision_settings", { baseUrl: next.base_url, model: next.model });
+      setSavedVision(next);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  if (!config) return <ErrorText>{error}</ErrorText>;
+  const meta = providerMeta(config.provider);
+  const configDirty =
+    savedConfig &&
+    (savedConfig.model !== config.model || savedConfig.base_url !== config.base_url);
+  const visionDirty =
+    vision &&
+    savedVision &&
+    (savedVision.base_url !== vision.base_url || savedVision.model !== vision.model);
+  const visionLocal = vision ? /localhost|127\.0\.0\.1/.test(vision.base_url) : false;
+
+  return (
+    <Section title="Model" hint="Bring any API key, or run locally with Ollama. Keys stay in Windows Credential Manager.">
+      <div role="radiogroup" aria-label="AI provider" className="provider-bar">
+        {PROVIDERS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={config.provider === p.id}
+            className="provider-btn"
+            onClick={() => {
+              if (config.provider === p.id) return;
+              const next: AiConfig = {
+                ...config,
+                provider: p.id,
+                model: "",
+                base_url: p.defaultUrl ?? "",
+              };
+              persistConfig(next);
+            }}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      {!meta.local && (
+        <ProviderKeyRow
+          provider={meta.id}
+          label={`${meta.label} key`}
+          placeholder={meta.placeholder}
+          keyLink={meta.keyLink}
+        />
+      )}
+
+      {meta.needsUrl && (
+        <Row label="Endpoint" stack>
+          <Field
+            aria-label="Endpoint"
+            placeholder={meta.defaultUrl}
+            value={config.base_url}
+            onChange={(e) => setConfig({ ...config, base_url: e.currentTarget.value })}
+            onBlur={() => configDirty && persistConfig(config)}
+            onKeyDown={(e) => e.key === "Enter" && configDirty && persistConfig(config)}
+            className="w-full"
+          />
+        </Row>
+      )}
+
+      <Row label="Model name" detail={`Default: ${meta.defaultModel}`}>
+        <Field
+          aria-label="Model name"
+          placeholder={meta.defaultModel}
+          value={config.model}
+          onChange={(e) => setConfig({ ...config, model: e.currentTarget.value })}
+          onBlur={() => configDirty && persistConfig(config)}
+          onKeyDown={(e) => e.key === "Enter" && configDirty && persistConfig(config)}
+          className="w-44 text-right"
+        />
+      </Row>
+
+      <Row
+        label="Separate vision model"
+        detail={
+          config.separate_vision
+            ? "Screen captures use the endpoint below"
+            : "Off · uses your model above for screen captures"
+        }
+      >
+        <Switch
+          label="Separate vision model"
+          checked={config.separate_vision}
+          onChange={(separate_vision) => persistConfig({ ...config, separate_vision })}
+        />
+      </Row>
+
+      {config.separate_vision && vision && (
+        <>
+          <Row label="Vision endpoint" stack>
+            <Field
+              aria-label="Vision endpoint"
+              value={vision.base_url}
+              onChange={(e) => setVision({ ...vision, base_url: e.currentTarget.value })}
+              onBlur={() => visionDirty && persistVision(vision)}
+              className="w-full"
+            />
+          </Row>
+          <Row label="Vision model" stack>
+            <div className="flex w-full gap-2">
+              <Field
+                aria-label="Vision model"
+                value={vision.model}
+                onChange={(e) => setVision({ ...vision, model: e.currentTarget.value })}
+                onBlur={() => visionDirty && persistVision(vision)}
+                onKeyDown={(e) => e.key === "Enter" && visionDirty && persistVision(vision)}
+                className="flex-1"
+              />
+              {visionDirty && (
+                <Button primary onClick={() => persistVision(vision)}>
+                  Save
+                </Button>
+              )}
+            </div>
+          </Row>
+          {!visionLocal && (
+            <ProviderKeyRow provider="vision" label="Vision key" detail="For the endpoint above" />
+          )}
+        </>
+      )}
+
+      <ProviderKeyRow
+        provider="tavily"
+        label="Web search (Tavily)"
+        detail="Optional · lets OpenAI-compatible models search current facts"
+        keyLink="https://app.tavily.com/"
+      />
+
+      <ErrorText>{error}</ErrorText>
+    </Section>
+  );
+}
+
 /* ---------- Shortcut ---------- */
 
 export function useTrigger() {
@@ -43,11 +364,52 @@ export function useTrigger() {
   return { label, recording, error, change };
 }
 
-export function ShortcutSection() {
+/* ---------- General (Shortcut, Appearance, Language) ---------- */
+
+type ThemePref = "system" | "light" | "dark";
+
+export function GeneralSection() {
   const trigger = useTrigger();
+  const [theme, setTheme] = useState<ThemePref>("system");
+  const [language, setLanguage] = useState<string>("");
+  const [savedLang, setSavedLang] = useState<string>("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    invoke<ThemePref>("get_theme").then(setTheme, () => {});
+    invoke<string>("get_translate_language").then(
+      (l) => {
+        setLanguage(l);
+        setSavedLang(l);
+      },
+      () => {},
+    );
+  }, []);
+
+  async function changeTheme(next: ThemePref) {
+    setTheme(next);
+    setError("");
+    try {
+      await invoke("set_theme", { theme: next });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function saveLanguage() {
+    if (language.trim() === savedLang) return;
+    setError("");
+    try {
+      await invoke("set_translate_language", { language });
+      setSavedLang(language.trim());
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   return (
-    <Section title="Shortcut" hint="Press it anywhere to open Aside, or click the orb at the edge of the screen.">
-      <Row label="Open Aside" detail={trigger.recording ? "Press your combination · Esc to cancel" : undefined}>
+    <Section title="General">
+      <Row label="Shortcut" detail={trigger.recording ? "Press your combination · Esc to cancel" : undefined}>
         {!trigger.recording && (
           <>
             <kbd className="set-kbd">{trigger.label}</kbd>
@@ -56,269 +418,32 @@ export function ShortcutSection() {
         )}
       </Row>
       <ErrorText>{trigger.error}</ErrorText>
-    </Section>
-  );
-}
 
-/* ---------- Keys ---------- */
-
-const KEY_LINKS: Record<string, string> = {
-  deepseek: "https://platform.deepseek.com/api_keys",
-  gemini: "https://aistudio.google.com/apikey",
-  tavily: "https://app.tavily.com/",
-};
-
-/** One API key: saved status, or a field to paste it. Keys live in Windows Credential Manager. */
-export function KeyRow({ label, name, detail, onSaved }: { label: string; name: string; detail?: string; onSaved?: () => void }) {
-  const [saved, setSaved] = useState<boolean | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState("");
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    invoke<boolean>(`get_${name}_key_status`).then(setSaved, (e) => setError(errorText(e)));
-  }, [name]);
-
-  async function save() {
-    setError("");
-    try {
-      await invoke(`save_${name}_key`, { key: value });
-      setValue("");
-      setSaved(true);
-      setEditing(false);
-      onSaved?.();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }
-
-  async function remove() {
-    setError("");
-    try {
-      await invoke(`remove_${name}_key`);
-      setSaved(false);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }
-
-  const link = KEY_LINKS[name];
-  const showField = saved === false || editing;
-  return (
-    <>
-      <Row
-        label={label}
-        detail={saved ? "Saved in Windows Credential Manager" : detail}
-        stack={showField}
-      >
-        {saved && !editing && (
-          <>
-            <Button onClick={() => setEditing(true)}>Replace</Button>
-            <Button onClick={remove}>Remove</Button>
-          </>
-        )}
-        {showField && (
-          <div className="flex w-full gap-2">
-            <Field
-              type="password"
-              placeholder="Paste your key"
-              aria-label={`${label} key`}
-              value={value}
-              onChange={(e) => setValue(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") save();
-                if (e.key === "Escape" && saved) setEditing(false);
-              }}
-              className="flex-1"
-            />
-            <Button primary onClick={save} disabled={!value.trim()}>
-              Save
-            </Button>
-            {link && !saved && <Button onClick={() => openUrl(link)}>Get a key</Button>}
-          </div>
-        )}
-      </Row>
-      <ErrorText>{error}</ErrorText>
-    </>
-  );
-}
-
-/* ---------- AI provider ---------- */
-
-type Provider = "auto" | "deepseek" | "gemini";
-
-export function AiSection() {
-  const [provider, setProvider] = useState<Provider | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    invoke<Provider>("get_provider").then(setProvider, (e) => setError(errorText(e)));
-  }, []);
-
-  async function change(next: Provider) {
-    if (next === provider) return;
-    const previous = provider;
-    setProvider(next);
-    setError("");
-    try {
-      await invoke("set_provider", { provider: next });
-    } catch (e) {
-      setProvider(previous);
-      setError(errorText(e));
-    }
-  }
-
-  return (
-    <Section title="Answers" hint="Bring your own key. Aside has no account and no server of its own.">
-      <Row label="Model" detail={provider === "auto" ? "DeepSeek when it has a key, otherwise Gemini" : undefined}>
+      <Row label="Appearance">
         <Segmented
-          label="Model"
-          value={provider}
-          onChange={change}
+          label="Appearance"
+          value={theme}
+          onChange={changeTheme}
           options={[
-            { value: "auto", label: "Automatic" },
-            { value: "deepseek", label: "DeepSeek" },
-            { value: "gemini", label: "Gemini" },
+            { value: "system", label: "System" },
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
           ]}
         />
       </Row>
-      <ErrorText>{error}</ErrorText>
-      <KeyRow label="DeepSeek" name="deepseek" detail="Recommended: fast and inexpensive" />
-      <KeyRow label="Gemini" name="gemini" />
-      <KeyRow label="Tavily" name="tavily" detail="Optional: web search for current facts" />
-      <LanguageRow />
-    </Section>
-  );
-}
 
-/** The language "Translate" goes into. Empty means: your preferred language if Aside knows it, else English. */
-function LanguageRow() {
-  const [language, setLanguage] = useState<string | null>(null);
-  const [saved, setSaved] = useState("");
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    invoke<string>("get_translate_language").then(
-      (l) => {
-        setLanguage(l);
-        setSaved(l);
-      },
-      (e) => setError(errorText(e)),
-    );
-  }, []);
-
-  async function save() {
-    if (language === null || language.trim() === saved) return;
-    setError("");
-    try {
-      await invoke("set_translate_language", { language });
-      setSaved(language.trim());
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }
-
-  if (language === null) return <ErrorText>{error}</ErrorText>;
-  return (
-    <>
-      <Row label="Translate to" detail="Leave empty to use the language Aside remembers for you, or English">
+      <Row label="Preferred language" detail="Used when Aside translates foreign text for you">
         <Field
-          aria-label="Translate to"
+          aria-label="Preferred language"
           placeholder="English"
           value={language}
           onChange={(e) => setLanguage(e.currentTarget.value)}
-          onBlur={save}
+          onBlur={saveLanguage}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          className="w-36"
+          className="w-32 text-right"
         />
       </Row>
       <ErrorText>{error}</ErrorText>
-    </>
-  );
-}
-
-/* ---------- Screen captures ---------- */
-
-type VisionSettings = { base_url: string; model: string };
-
-const VISION_PRESETS = [
-  { value: "dashscope", label: "Qwen3-VL", base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", model: "qwen3-vl-plus" },
-  { value: "openrouter", label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", model: "qwen/qwen3-vl-235b-a22b-instruct" },
-  { value: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", model: "qwen3-vl" },
-] as const;
-
-export function CaptureSection() {
-  const [settings, setSettings] = useState<VisionSettings | null>(null);
-  const [saved, setSaved] = useState<VisionSettings | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    invoke<VisionSettings>("get_vision_settings").then(
-      (v) => {
-        setSettings(v);
-        setSaved(v);
-      },
-      (e) => setError(errorText(e)),
-    );
-  }, []);
-
-  async function save(next: VisionSettings) {
-    setError("");
-    try {
-      await invoke("set_vision_settings", { baseUrl: next.base_url, model: next.model });
-      setSettings(next);
-      setSaved(next);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }
-
-  if (!settings) return <ErrorText>{error}</ErrorText>;
-  const preset = VISION_PRESETS.find((p) => p.base_url === saved?.base_url && p.model === saved?.model)?.value ?? null;
-  const dirty = saved && (saved.base_url !== settings.base_url || saved.model !== settings.model);
-  const local = /localhost|127\.0\.0\.1/.test(settings.base_url);
-  return (
-    <Section
-      title="Screen captures"
-      hint="Drag the orb over anything on screen, or press the capture button, to ask about it. Only the part you draw is sent."
-    >
-      <Row label="Vision model">
-        <Segmented
-          label="Vision model"
-          value={preset}
-          onChange={(value) => {
-            const p = VISION_PRESETS.find((x) => x.value === value)!;
-            save({ base_url: p.base_url, model: p.model });
-          }}
-          options={VISION_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
-        />
-      </Row>
-      <Row label="Endpoint" stack>
-        <Field
-          aria-label="Endpoint"
-          value={settings.base_url}
-          onChange={(e) => setSettings({ ...settings, base_url: e.currentTarget.value })}
-          className="w-full"
-        />
-      </Row>
-      <Row label="Model name" stack>
-        <div className="flex w-full gap-2">
-          <Field
-            aria-label="Model name"
-            value={settings.model}
-            onChange={(e) => setSettings({ ...settings, model: e.currentTarget.value })}
-            onKeyDown={(e) => e.key === "Enter" && dirty && save(settings)}
-            className="flex-1"
-          />
-          {dirty && (
-            <Button primary onClick={() => save(settings)}>
-              Save
-            </Button>
-          )}
-        </div>
-      </Row>
-      <ErrorText>{error}</ErrorText>
-      {!local && <KeyRow label="Vision key" name="vision" detail="For the endpoint above" />}
     </Section>
   );
 }
@@ -352,7 +477,9 @@ function MemoryEntryRow({ entry, onError }: { entry: MemoryEntry; onError: (mess
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         className="set-field--plain min-w-0 flex-1"
       />
-      <Button onClick={() => invoke("delete_memory_entry", { id: entry.id }).catch((e) => onError(errorText(e)))}>Forget</Button>
+      <Button className="set-button--ghost" onClick={() => invoke("delete_memory_entry", { id: entry.id }).catch((e) => onError(errorText(e)))}>
+        Forget
+      </Button>
     </div>
   );
 }
@@ -372,11 +499,8 @@ export function MemorySection() {
 
   if (!memory) return <ErrorText>{error}</ErrorText>;
   return (
-    <Section
-      title="Memory"
-      hint="Aside learns from a conversation after you start a new chat or step away for a while. Edit any line, or forget it."
-    >
-      <Row label="Remember how I like answers and what I work on">
+    <Section title="Memory" hint="Saved locally on this PC. Edit any line or switch it off anytime.">
+      <Row label="Remember how I like answers">
         <Switch
           label="Memory"
           checked={memory.enabled}
@@ -386,18 +510,17 @@ export function MemorySection() {
       {memory.entries.map((entry) => (
         <MemoryEntryRow key={entry.id} entry={entry} onError={setError} />
       ))}
-      {memory.entries.length > 0 ? (
+      {memory.entries.length > 0 && (
         <Row label={`${memory.entries.length} remembered`}>
           <Button
+            className="set-button--ghost"
             onClick={() => {
               if (window.confirm("Forget everything Aside remembers about you?")) invoke("clear_memory").catch((e) => setError(errorText(e)));
             }}
           >
-            Forget everything
+            Clear all
           </Button>
         </Row>
-      ) : (
-        <Row label="Nothing remembered yet" />
       )}
       <ErrorText>{error}</ErrorText>
     </Section>
@@ -407,32 +530,24 @@ export function MemorySection() {
 /* ---------- Privacy ---------- */
 
 const PRIVACY: [string, string][] = [
-  ["Your question, and any text you had selected", "goes to the answer model you chose (DeepSeek or Gemini), with your key."],
-  ["A capture", "is only the part of the screen you draw. It goes to your vision model, with your follow-up questions about it. Aside never looks at your screen on its own."],
-  ["Web searches", "go to Tavily, only if you added a Tavily key."],
-  ["Memory", "stays in a file on this computer and goes along with your questions. When a conversation ends, it is sent once more with that conversation to your answer model, which updates what Aside remembers. You can turn this off."],
-  ["Conversations", "are kept only until you start a new chat or quit."],
-  ["Your keys", "are stored in Windows Credential Manager. There is no Aside account, server or analytics."],
+  ["Questions and selections", "Go directly to the model provider you chose, using your own key."],
+  ["Screen captures", "Only the box you draw leaves your PC. Aside never watches your screen in the background."],
+  ["Memory & conversations", "Memory lives in a local file. Conversations clear on New chat or quit."],
+  ["Aside servers", "None. Zero accounts, zero analytics, keys stay in Windows Credential Manager."],
 ];
-
-export function PrivacyList() {
-  return (
-    <dl className="set-privacy">
-      {PRIVACY.map(([what, where]) => (
-        <div key={what}>
-          <dt>{what}</dt>
-          <dd>{where}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 export function PrivacySection() {
   return (
-    <Section title="What is sent where">
+    <Section title="Privacy">
       <div className="set-row set-row--stack">
-        <PrivacyList />
+        <dl className="set-privacy">
+          {PRIVACY.map(([what, where]) => (
+            <div key={what}>
+              <dt>{what}</dt>
+              <dd>{where}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
     </Section>
   );
@@ -471,13 +586,16 @@ export function AboutSection() {
     <Section title="About">
       <Row
         label={`Aside ${info.current}`}
-        detail={info.available ? `Version ${info.available} is ready` : "Checks for updates on its own"}
+        detail={info.available ? `Version ${info.available} is ready` : "Checks for updates automatically"}
       >
         {info.available && (
           <Button primary onClick={install} disabled={installing}>
             {installing ? "Updating…" : "Restart to update"}
           </Button>
         )}
+      </Row>
+      <Row label="Diagnostics log" detail="Events and errors only. Never your prompts, answers, or keys.">
+        <Button onClick={() => invoke("open_log_folder").catch((e) => setError(errorText(e)))}>Open folder</Button>
       </Row>
       <ErrorText>{error}</ErrorText>
     </Section>

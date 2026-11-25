@@ -1,7 +1,33 @@
+//! Credential storage in Windows Credential Manager.
+//! Keeps legacy target names for DeepSeek, Gemini, Vision and Tavily so existing keys keep working.
+
 const DEEPSEEK_TARGET: &str = "com.sidha.aside/deepseek_api_key";
 const TAVILY_TARGET: &str = "com.sidha.aside/tavily_api_key";
 const GEMINI_TARGET: &str = "com.sidha.aside/gemini_api_key";
 const VISION_TARGET: &str = "com.sidha.aside/vision_api_key";
+const OPENAI_TARGET: &str = "com.sidha.aside/openai_api_key";
+const ANTHROPIC_TARGET: &str = "com.sidha.aside/anthropic_api_key";
+const OPENROUTER_TARGET: &str = "com.sidha.aside/openrouter_api_key";
+const CUSTOM_TARGET: &str = "com.sidha.aside/custom_api_key";
+
+fn target_for(provider: &str) -> Result<&'static str, String> {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "deepseek" => Ok(DEEPSEEK_TARGET),
+        "gemini" => Ok(GEMINI_TARGET),
+        "openai" => Ok(OPENAI_TARGET),
+        "anthropic" => Ok(ANTHROPIC_TARGET),
+        "openrouter" => Ok(OPENROUTER_TARGET),
+        "custom" => Ok(CUSTOM_TARGET),
+        "vision" => Ok(VISION_TARGET),
+        "tavily" => Ok(TAVILY_TARGET),
+        other => Err(format!("Unknown provider: {other}")),
+    }
+}
+
+pub fn read_provider_key(provider: &str) -> Option<String> {
+    let target = target_for(provider).ok()?;
+    platform::read(target).ok().flatten()
+}
 
 pub fn read_deepseek_key() -> Option<String> {
     platform::read(DEEPSEEK_TARGET).ok().flatten()
@@ -25,6 +51,24 @@ fn save(target: &str, key: &str) -> Result<(), String> {
         return Err("Enter a key.".into());
     }
     platform::write(target, key)
+}
+
+#[tauri::command]
+pub fn get_provider_key_status(provider: String) -> Result<bool, String> {
+    let target = target_for(&provider)?;
+    platform::read(target).map(|key| key.is_some())
+}
+
+#[tauri::command]
+pub fn save_provider_key(provider: String, key: String) -> Result<(), String> {
+    let target = target_for(&provider)?;
+    save(target, &key)
+}
+
+#[tauri::command]
+pub fn remove_provider_key(provider: String) -> Result<(), String> {
+    let target = target_for(&provider)?;
+    platform::delete(target)
 }
 
 #[tauri::command]

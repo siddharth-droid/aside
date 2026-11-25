@@ -1,6 +1,8 @@
+pub mod anthropic;
 pub mod deepseek;
 pub mod gemini;
 mod mood;
+pub mod openai_compat;
 mod sse;
 mod tavily;
 pub mod vision;
@@ -16,11 +18,12 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::settings::{AiConfig, ProviderChoice, SettingsState};
+
 const POPUP_LABEL: &str = "popup";
-const SYSTEM_INSTRUCTION: &str = "Answer briefly and directly.";
-const NO_KEY_MESSAGE: &str = "Add your DeepSeek API key in Settings to start asking.";
-const NO_GEMINI_KEY_MESSAGE: &str = "Add your Gemini API key in Settings to start asking.";
-const NO_VISION_KEY_MESSAGE: &str = "Add a vision model key in Settings to ask about screen captures.";
+const NO_KEY_MESSAGE: &str = "Add an API key in Settings to start asking.";
+const NO_VISION_KEY_MESSAGE: &str = "Add a vision key in Settings, or switch to a multimodal model (OpenAI, Claude, Gemini, OpenRouter).";
+const DEEPSEEK_NO_VISION_MESSAGE: &str = "DeepSeek doesn't accept images. Switch to a multimodal model or turn on Separate vision model in Settings.";
 /// After this long without a new question, the conversation is handed to the memory curator.
 const IDLE_CURATE_AFTER: Duration = Duration::from_secs(10 * 60);
 
@@ -82,46 +85,188 @@ impl AiState {
     }
 }
 
-fn text_provider(app: &AppHandle) -> Box<dyn Provider> {
-    use crate::settings::{ProviderChoice, SettingsState};
+fn status_callbacks(app: &AppHandle) -> (Box<dyn Fn(&str) + Send + Sync>, Box<dyn Fn() + Send + Sync>) {
+    let status_app = app.clone();
+    let on_status = Box::new(move |status: &str| {
+        let _ = status_app.emit_to(POPUP_LABEL, "ai-status", StatusPayload { text: status });
+    });
+    let clear_app = app.clone();
+    let on_clear = Box::new(move || {
+        let _ = clear_app.emit_to(POPUP_LABEL, "ai-clear", ());
+    });
+    (on_status, on_clear)
+}
 
-    let choice = *app.state::<SettingsState>().provider.lock().unwrap();
-    let deepseek =
-        || crate::credentials::read_deepseek_key().or_else(|| env_key("DEEPSEEK_API_KEY"));
-    let gemini = || crate::credentials::read_gemini_key().or_else(|| env_key("GEMINI_API_KEY"));
+fn key_for(provider: &str, env_var: &str) -> Option<String> {
+    crate::credentials::read_provider_key(provider).or_else(|| env_key(env_var))
+}
 
-    let make_deepseek = |key: String| -> Box<dyn Provider> {
-        let status_app = app.clone();
-        let on_status = Box::new(move |status: &str| {
-            let _ = status_app.emit_to(POPUP_LABEL, "ai-status", StatusPayload { text: status });
-        });
-        let clear_app = app.clone();
-        let on_clear = Box::new(move || {
-            let _ = clear_app.emit_to(POPUP_LABEL, "ai-clear", ());
-        });
-        Box::new(deepseek::DeepSeek::new(key, on_status, on_clear))
-    };
-    let make_gemini = |key: String| -> Box<dyn Provider> { Box::new(gemini::Gemini::new(key)) };
+fn pick_model(configured: &str, fallback: &str) -> String {
+    let trimmed = configured.trim();
+    if trimmed.is_empty() { fallback.to_string() } else { trimmed.to_string() }
+}
 
+fn build_provider(app: &AppHandle, choice: ProviderChoice, config: &AiConfig) -> Result<Box<dyn Provider>, &'static str> {
     match choice {
-        ProviderChoice::Auto => match (deepseek(), gemini()) {
-            (Some(key), _) => make_deepseek(key),
-            (None, Some(key)) => make_gemini(key),
-            (None, None) => Box::new(MissingKey(NO_KEY_MESSAGE)),
-        },
-        ProviderChoice::Deepseek => deepseek().map_or_else(
-            || Box::new(MissingKey(NO_KEY_MESSAGE)) as Box<dyn Provider>,
-            make_deepseek,
-        ),
-        ProviderChoice::Gemini => gemini().map_or_else(
-            || Box::new(MissingKey(NO_GEMINI_KEY_MESSAGE)) as Box<dyn Provider>,
-            make_gemini,
-        ),
+        ProviderChoice::Openai => {
+            let key = key_for("openai", "OPENAI_API_KEY").ok_or("Add your OpenAI API key in Settings.")?;
+            let (on_status, on_clear) = status_callbacks(app);
+            Ok(Box::new(openai_compat::OpenAiCompat::new(
+                "OpenAI",
+                "https://api.openai.com/v1".into(),
+                pick_model(&config.model, "gpt-4o-mini"),
+                Some(key),
+                on_status,
+                on_clear,
+            )))
+        }
+        ProviderChoice::Anthropic => {
+            let key = key_for("anthropic", "ANTHROPIC_API_KEY").ok_or("Add your Claude API key in Settings.")?;
+            Ok(Box::new(anthropic::Anthropic::new(
+                key,
+                pick_model(&config.model, "claude-sonnet-4-5"),
+            )))
+        }
+        ProviderChoice::Gemini => {
+            let key = key_for("gemini", "GEMINI_API_KEY").ok_or("Add your Gemini API key in Settings.")?;
+            Ok(Box::new(gemini::Gemini::new(
+                key,
+                pick_model(&config.model, gemini::DEFAULT_MODEL),
+            )))
+        }
+        ProviderChoice::Deepseek => {
+            let key = key_for("deepseek", "DEEPSEEK_API_KEY").ok_or("Add your DeepSeek API key in Settings.")?;
+            let (on_status, on_clear) = status_callbacks(app);
+            let m = config.model.trim();
+            if m.is_empty() || m == "deepseek-flash" {
+                Ok(Box::new(deepseek::DeepSeek::new(key, on_status, on_clear)))
+            } else {
+                Ok(Box::new(openai_compat::OpenAiCompat::new(
+                    "DeepSeek",
+                    "https://api.deepseek.com/v1".into(),
+                    m.to_string(),
+                    Some(key),
+                    on_status,
+                    on_clear,
+                )))
+            }
+        }
+        ProviderChoice::Openrouter => {
+            let key = key_for("openrouter", "OPENROUTER_API_KEY").ok_or("Add your OpenRouter API key in Settings.")?;
+            let (on_status, on_clear) = status_callbacks(app);
+            Ok(Box::new(openai_compat::OpenAiCompat::new(
+                "OpenRouter",
+                "https://openrouter.ai/api/v1".into(),
+                pick_model(&config.model, "openai/gpt-4o-mini"),
+                Some(key),
+                on_status,
+                on_clear,
+            )))
+        }
+        ProviderChoice::Ollama => {
+            let base = if config.base_url.trim().is_empty() {
+                "http://localhost:11434/v1".to_string()
+            } else {
+                config.base_url.trim().to_string()
+            };
+            let (on_status, on_clear) = status_callbacks(app);
+            Ok(Box::new(openai_compat::OpenAiCompat::new(
+                "Ollama",
+                base,
+                pick_model(&config.model, "qwen3:8b"),
+                None,
+                on_status,
+                on_clear,
+            )))
+        }
+        ProviderChoice::Custom => {
+            if config.base_url.trim().is_empty() {
+                return Err("Set your custom endpoint URL in Settings.");
+            }
+            let key = key_for("custom", "CUSTOM_API_KEY");
+            let local = config.base_url.contains("localhost") || config.base_url.contains("127.0.0.1");
+            if key.is_none() && !local {
+                return Err("Add your API key for the custom endpoint in Settings.");
+            }
+            let (on_status, on_clear) = status_callbacks(app);
+            Ok(Box::new(openai_compat::OpenAiCompat::new(
+                "Custom model",
+                config.base_url.trim().to_string(),
+                pick_model(&config.model, "gpt-4o-mini"),
+                key,
+                on_status,
+                on_clear,
+            )))
+        }
+        ProviderChoice::Auto => {
+            for candidate in [
+                ProviderChoice::Openai,
+                ProviderChoice::Anthropic,
+                ProviderChoice::Gemini,
+                ProviderChoice::Deepseek,
+                ProviderChoice::Openrouter,
+            ] {
+                if let Ok(p) = build_provider(app, candidate, config) {
+                    return Ok(p);
+                }
+            }
+            Err(NO_KEY_MESSAGE)
+        }
+    }
+}
+
+fn resolved_choice(config: &AiConfig) -> Option<ProviderChoice> {
+    if config.provider != ProviderChoice::Auto {
+        return Some(config.provider);
+    }
+    for (choice, name, env) in [
+        (ProviderChoice::Openai, "openai", "OPENAI_API_KEY"),
+        (ProviderChoice::Anthropic, "anthropic", "ANTHROPIC_API_KEY"),
+        (ProviderChoice::Gemini, "gemini", "GEMINI_API_KEY"),
+        (ProviderChoice::Deepseek, "deepseek", "DEEPSEEK_API_KEY"),
+        (ProviderChoice::Openrouter, "openrouter", "OPENROUTER_API_KEY"),
+    ] {
+        if key_for(name, env).is_some() {
+            return Some(choice);
+        }
+    }
+    None
+}
+
+fn text_provider(app: &AppHandle) -> Box<dyn Provider> {
+    let config = app.state::<SettingsState>().ai_config();
+    match build_provider(app, config.provider, &config) {
+        Ok(provider) => provider,
+        Err(message) => Box::new(MissingKey(message)),
     }
 }
 
 fn vision_provider(app: &AppHandle) -> Box<dyn Provider> {
-    let (base_url, model) = app.state::<crate::settings::SettingsState>().vision();
+    let settings = app.state::<SettingsState>();
+    let config = settings.ai_config();
+
+    if !config.separate_vision {
+        if let Some(choice) = resolved_choice(&config) {
+            if choice != ProviderChoice::Deepseek {
+                return match build_provider(app, choice, &config) {
+                    Ok(provider) => provider,
+                    Err(message) => Box::new(MissingKey(message)),
+                };
+            }
+            // DeepSeek is text-only: fall back to dedicated vision config if present, else explain clearly.
+            let (base_url, model) = settings.vision();
+            let key = crate::credentials::read_vision_key()
+                .or_else(|| env_key("VISION_API_KEY"))
+                .or_else(|| env_key("DASHSCOPE_API_KEY"));
+            let local = base_url.contains("localhost") || base_url.contains("127.0.0.1");
+            if key.is_some() || local {
+                return Box::new(vision::Vision::new(base_url, model, key));
+            }
+            return Box::new(MissingKey(DEEPSEEK_NO_VISION_MESSAGE));
+        }
+    }
+
+    let (base_url, model) = settings.vision();
     let key = crate::credentials::read_vision_key()
         .or_else(|| env_key("VISION_API_KEY"))
         .or_else(|| env_key("DASHSCOPE_API_KEY"));
@@ -183,15 +328,35 @@ struct ErrorPayload {
 }
 
 /// What the user asked for, turned into the message the model sees.
+/// With a selection or capture and nothing typed, Aside infers what the user most likely needs.
 fn compose(question: &str, selection: Option<&str>, action: Option<&str>, has_image: bool, language: &str) -> String {
+    let trimmed = question.trim();
+    let target_lang = if language.trim().is_empty() {
+        "the user's preferred language (or English)".to_string()
+    } else {
+        language.trim().to_string()
+    };
+
     let instruction = match action {
         Some("explain") if has_image => "Explain what this shows, briefly.".to_string(),
         Some("explain") => "Explain this briefly.".to_string(),
-        Some("translate") if !language.trim().is_empty() => format!("Translate this into {}. If it's already in {}, translate it into English instead. Reply with only the translation, no tags other than the mood tag.", language.trim(), language.trim()),
-        Some("translate") => "Translate this into the user's preferred language if you know it, otherwise English. If it's already in that language, translate it into English instead. Reply with only the translation, no tags other than the mood tag.".to_string(),
+        Some("translate") => format!(
+            "Translate this into {target_lang}. If it's already in {target_lang}, translate it into English instead. Reply with only the translation, no tags other than the mood tag."
+        ),
         Some("rewrite") => "Rewrite this so it reads clearly and naturally, keeping its meaning, tone and language. Reply with only the rewritten text, no tags other than the mood tag.".to_string(),
-        _ => question.trim().to_string(),
+        _ if trimmed.is_empty() && has_image => {
+            "The user captured this part of their screen without typing a question. Infer what they most likely need: briefly explain what it shows, answer any visible question or error, or point out what to click if it's a UI task.".to_string()
+        }
+        _ if trimmed.is_empty() => format!(
+            "The user selected this text and pressed Enter without typing a question. Infer the single most helpful response:\n\
+            - If it is in a foreign language (not {target_lang}), translate it naturally into {target_lang} and reply with only the translation.\n\
+            - If it is a code snippet, stack trace, or error message, briefly explain the cause and give the direct fix.\n\
+            - If it is a rough, wordy, or awkward draft sentence, rewrite it clearly and naturally while keeping its meaning and tone (reply with only the improved text).\n\
+            - Otherwise, explain or answer it clearly in 1 to 3 sentences."
+        ),
+        _ => trimmed.to_string(),
     };
+
     match selection.map(str::trim).filter(|s| !s.is_empty()) {
         Some(selection) => format!("The user selected this text in another app:\n<selection>\n{selection}\n</selection>\n\n{instruction}"),
         None => instruction,
@@ -212,7 +377,7 @@ pub async fn ask(
     } else {
         None
     };
-    let language = app.state::<crate::settings::SettingsState>().translate_language();
+    let language = app.state::<SettingsState>().translate_language();
     let content = compose(&text, selection.as_deref(), action.as_deref(), image.is_some(), &language);
     state.generation.fetch_add(1, Ordering::SeqCst);
 
@@ -222,8 +387,9 @@ pub async fn ask(
         history.clone()
     };
 
-    // A new question clears whatever the last answer was pointing at.
+    // A new question clears whatever the last answer was pointing at, and stops any reading aloud.
     crate::points::hide(&app);
+    crate::speech::stop();
 
     let filter = Mutex::new(mood::MoodFilter::default());
     let tags = Mutex::new(mood::Tags::default());
@@ -246,12 +412,17 @@ pub async fn ask(
         emit_text(&text);
     };
 
-    // A conversation about a screen capture stays with the vision model for its follow-ups.
-    let provider = if history.iter().any(|m| m.image.is_some()) {
-        vision_provider(&app)
-    } else {
-        text_provider(&app)
-    };
+    // A conversation about a screen capture stays with the vision-capable provider for its follow-ups.
+    let with_capture = history.iter().any(|m| m.image.is_some());
+    let provider = if with_capture { vision_provider(&app) } else { text_provider(&app) };
+    crate::diag::info(format!(
+        "asking ({}, selection: {}, action: {}, turn {})",
+        if with_capture { "vision" } else { "text" },
+        selection.is_some(),
+        action.as_deref().unwrap_or("infer"),
+        history.iter().filter(|m| m.role == Role::User).count(),
+    ));
+    let started = std::time::Instant::now();
     let memory = app.state::<crate::memory::MemoryState>().prompt();
     let result = provider.stream_reply(&history, &memory, &mut on_chunk).await;
     emit_text(&filter.lock().unwrap().finish());
@@ -259,6 +430,7 @@ pub async fn ask(
     let mut stored = state.history.lock().unwrap();
     match result {
         Ok(reply) => {
+            crate::diag::info(format!("answered in {:.1}s ({} chars)", started.elapsed().as_secs_f32(), reply.chars().count()));
             stored.push(Message { role: Role::Assistant, text: mood::strip(&reply), image: None });
             state.notes.lock().unwrap().extend(tags.into_inner().unwrap().notes);
             let _ = app.emit_to(POPUP_LABEL, "ai-done", ());
@@ -266,6 +438,7 @@ pub async fn ask(
             schedule_idle_curator(&app, state.generation.load(Ordering::SeqCst));
         }
         Err(message) => {
+            crate::diag::error(format!("answer failed after {:.1}s: {message}", started.elapsed().as_secs_f32()));
             if stored.last().is_some_and(|m| m.role == Role::User) {
                 stored.pop();
             }
@@ -277,11 +450,14 @@ pub async fn ask(
 }
 
 fn error_copy(message: &str) -> String {
-    match message.trim() {
-        NO_KEY_MESSAGE | NO_GEMINI_KEY_MESSAGE | NO_VISION_KEY_MESSAGE => message.trim().to_string(),
-        "" => "Couldn't get an answer. Check your connection and try again.".to_string(),
-        detail => format!("Couldn't get an answer: {detail}"),
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return "Couldn't get an answer. Check your connection and try again.".to_string();
     }
+    if trimmed.contains("Settings") {
+        return trimmed.to_string();
+    }
+    format!("Couldn't get an answer: {trimmed}")
 }
 
 /// Hands what the curator hasn't seen yet to it, in the background.
@@ -360,10 +536,10 @@ mod tests {
     }
 
     #[test]
-    fn actions_replace_the_question() {
-        let message = compose("", Some("Hola"), Some("translate"), false, "");
-        assert!(message.contains("Translate this"));
-        assert!(compose("", Some("Hola"), Some("translate"), false, "German").contains("into German"));
+    fn infers_intent_when_selection_has_no_question() {
+        let message = compose("", Some("Hola mundo"), None, false, "English");
+        assert!(message.contains("Infer the single most helpful response"));
+        assert!(message.contains("Hola mundo"));
         assert_eq!(compose("hi", None, None, false, ""), "hi");
     }
 }

@@ -307,6 +307,7 @@ pub fn set_hit_rects(rects: Vec<HitRect>, hit_test: State<'_, Arc<HitTest>>) {
 #[tauri::command]
 pub fn dismiss(app: tauri::AppHandle, hit_test: State<'_, Arc<HitTest>>) {
     crate::points::hide(&app);
+    crate::speech::stop();
     if hit_test.open.swap(false, Ordering::SeqCst) {
         hit_test.restore_focus();
     }

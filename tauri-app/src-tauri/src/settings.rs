@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const SETTINGS_LABEL: &str = "settings";
 
@@ -125,17 +125,42 @@ fn key_name(vk: u16) -> String {
     format!("Key 0x{vk:02X}")
 }
 
-/// Which AI provider answers. `Auto` keeps the old behaviour: DeepSeek if it has a key, else Gemini.
+/// Which AI provider answers. `Auto` picks the first provider with a saved key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderChoice {
     #[default]
     Auto,
-    Deepseek,
+    Openai,
+    Anthropic,
     Gemini,
+    Deepseek,
+    Openrouter,
+    Ollama,
+    Custom,
 }
 
-/// The OpenAI-compatible endpoint that answers questions about screen captures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AiConfig {
+    pub provider: ProviderChoice,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub separate_vision: bool,
+}
+
+/// The OpenAI-compatible endpoint that answers questions about screen captures when `separate_vision` is enabled.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VisionSettings {
     pub base_url: String,
@@ -157,16 +182,27 @@ struct SettingsFile {
     #[serde(default)]
     provider: ProviderChoice,
     #[serde(default)]
+    model: String,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    separate_vision: bool,
+    #[serde(default)]
+    theme: ThemeChoice,
+    #[serde(default)]
     vision: VisionSettings,
     /// Whether the first-run Welcome has been finished.
     #[serde(default)]
     onboarded: bool,
-    /// The language "Translate" goes into; empty means the remembered one, else English.
+    /// The language translations go into; empty means the remembered one, else English.
     #[serde(default)]
     translate_language: String,
     /// Where the orb sits on the edge: its centre, as a share of the screen height.
     #[serde(default = "orb_y_default")]
     orb_y: f64,
+    /// Read answers to spoken questions aloud.
+    #[serde(default)]
+    read_aloud: bool,
 }
 
 fn orb_y_default() -> f64 {
@@ -177,10 +213,15 @@ pub struct SettingsState {
     path: Option<PathBuf>,
     pub trigger: Arc<Mutex<Trigger>>,
     pub provider: Mutex<ProviderChoice>,
+    model: Mutex<String>,
+    base_url: Mutex<String>,
+    separate_vision: Mutex<bool>,
+    theme: Mutex<ThemeChoice>,
     vision: Mutex<VisionSettings>,
     onboarded: Mutex<bool>,
     translate_language: Mutex<String>,
     orb_y: Mutex<f64>,
+    read_aloud: Mutex<bool>,
 }
 
 impl SettingsState {
@@ -200,18 +241,37 @@ impl SettingsState {
             .filter(|trigger| trigger.validate().is_ok())
             .unwrap_or_default();
         let provider = file.as_ref().map(|file| file.provider).unwrap_or_default();
+        let model = file.as_ref().map(|file| file.model.clone()).unwrap_or_default();
+        let base_url = file.as_ref().map(|file| file.base_url.clone()).unwrap_or_default();
+        let separate_vision = file.as_ref().is_some_and(|file| file.separate_vision);
+        let theme = file.as_ref().map(|file| file.theme).unwrap_or_default();
         let onboarded = file.as_ref().is_some_and(|file| file.onboarded);
         let translate_language = file.as_ref().map(|file| file.translate_language.clone()).unwrap_or_default();
         let orb_y = file.as_ref().map_or(orb_y_default(), |file| file.orb_y.clamp(0.05, 0.95));
+        let read_aloud = file.as_ref().is_some_and(|file| file.read_aloud);
         let vision = file.map(|file| file.vision).unwrap_or_default();
         Self {
             path,
             trigger: Arc::new(Mutex::new(trigger)),
             provider: Mutex::new(provider),
+            model: Mutex::new(model),
+            base_url: Mutex::new(base_url),
+            separate_vision: Mutex::new(separate_vision),
+            theme: Mutex::new(theme),
             vision: Mutex::new(vision),
             onboarded: Mutex::new(onboarded),
             translate_language: Mutex::new(translate_language),
             orb_y: Mutex::new(orb_y),
+            read_aloud: Mutex::new(read_aloud),
+        }
+    }
+
+    pub fn ai_config(&self) -> AiConfig {
+        AiConfig {
+            provider: *self.provider.lock().unwrap(),
+            model: self.model.lock().unwrap().clone(),
+            base_url: self.base_url.lock().unwrap().clone(),
+            separate_vision: *self.separate_vision.lock().unwrap(),
         }
     }
 
@@ -249,14 +309,53 @@ impl SettingsState {
         let file = SettingsFile {
             trigger: *self.trigger.lock().unwrap(),
             provider: *self.provider.lock().unwrap(),
+            model: self.model.lock().unwrap().clone(),
+            base_url: self.base_url.lock().unwrap().clone(),
+            separate_vision: *self.separate_vision.lock().unwrap(),
+            theme: *self.theme.lock().unwrap(),
             vision: self.vision.lock().unwrap().clone(),
             onboarded: *self.onboarded.lock().unwrap(),
             translate_language: self.translate_language.lock().unwrap().clone(),
             orb_y: *self.orb_y.lock().unwrap(),
+            read_aloud: *self.read_aloud.lock().unwrap(),
         };
         let text = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
         std::fs::write(path, text).map_err(|err| format!("Couldn't save settings: {err}"))
     }
+}
+
+#[tauri::command]
+pub fn get_ai_config(state: State<'_, SettingsState>) -> AiConfig {
+    state.ai_config()
+}
+
+#[tauri::command]
+pub fn set_ai_config(state: State<'_, SettingsState>, config: AiConfig) -> Result<(), String> {
+    let base_url = config.base_url.trim().to_string();
+    if matches!(config.provider, ProviderChoice::Ollama | ProviderChoice::Custom)
+        && !base_url.is_empty()
+        && !(base_url.starts_with("http://") || base_url.starts_with("https://"))
+    {
+        return Err("Enter a URL starting with http:// or https://.".into());
+    }
+    *state.provider.lock().unwrap() = config.provider;
+    *state.model.lock().unwrap() = config.model.trim().to_string();
+    *state.base_url.lock().unwrap() = base_url;
+    *state.separate_vision.lock().unwrap() = config.separate_vision;
+    state.save()
+}
+
+#[tauri::command]
+pub fn get_theme(state: State<'_, SettingsState>) -> ThemeChoice {
+    *state.theme.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn set_theme(app: AppHandle, state: State<'_, SettingsState>, theme: ThemeChoice) -> Result<(), String> {
+    *state.theme.lock().unwrap() = theme;
+    state.save()?;
+    let _ = app.emit("aside-theme-changed", theme);
+    Ok(())
 }
 
 #[tauri::command]
@@ -305,6 +404,20 @@ pub fn get_translate_language(state: State<'_, SettingsState>) -> String {
 pub fn set_translate_language(state: State<'_, SettingsState>, language: String) -> Result<(), String> {
     let language: String = language.trim().chars().take(40).collect();
     *state.translate_language.lock().unwrap() = language;
+    state.save()
+}
+
+#[tauri::command]
+pub fn get_read_aloud(state: State<'_, SettingsState>) -> bool {
+    *state.read_aloud.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn set_read_aloud(state: State<'_, SettingsState>, enabled: bool) -> Result<(), String> {
+    *state.read_aloud.lock().unwrap() = enabled;
+    if !enabled {
+        crate::speech::stop();
+    }
     state.save()
 }
 
@@ -387,7 +500,7 @@ mod recording_events {
             Event::Cancelled => {
                 let _ = app.emit_to(SETTINGS_LABEL, "trigger-record-cancelled", ());
             }
-            Event::Pressed => {}
+            Event::Pressed | Event::Released => {}
         }
     }
 }

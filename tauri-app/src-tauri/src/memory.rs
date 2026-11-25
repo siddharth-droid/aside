@@ -177,6 +177,7 @@ pub async fn curate(app: &AppHandle, transcript: &[Message], notes: &[String]) {
     file.entries = next;
     let snapshot = file.clone();
     drop(file);
+    crate::diag::info(format!("memory curated: {} entries", snapshot.entries.len()));
     if state.save(&snapshot).is_ok() {
         let _ = app.emit("memory-changed", ());
     }

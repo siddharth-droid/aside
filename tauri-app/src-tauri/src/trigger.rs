@@ -24,6 +24,8 @@ use crate::settings::{Input, Modifiers, MouseButton, Rejection, Trigger, is_modi
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     Pressed,
+    /// The trigger was let go (push-to-talk ends).
+    Released,
     Recorded(Trigger),
     Rejected(Rejection),
     Cancelled,
@@ -34,6 +36,7 @@ const WM_RECORDED: u32 = WM_APP + 2;
 const WM_REJECTED: u32 = WM_APP + 3;
 const WM_CANCELLED: u32 = WM_APP + 4;
 const WM_MASK: u32 = WM_APP + 5;
+const WM_RELEASED: u32 = WM_APP + 6;
 
 const MASK_VK: u16 = 0xE8;
 const LLMHF_INJECTED: u32 = 0x1;
@@ -104,6 +107,7 @@ pub fn start(
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             match msg.message {
                 WM_PRESSED => on_event(Event::Pressed),
+                WM_RELEASED => on_event(Event::Released),
                 WM_RECORDED => on_event(Event::Recorded(unpack(msg.lParam.0 as u32))),
                 WM_REJECTED => on_event(Event::Rejected(if msg.wParam.0 == 1 {
                     Rejection::ClickNotAllowed
@@ -192,7 +196,11 @@ fn button_down(button: MouseButton) -> bool {
 
 fn button_up(button: MouseButton) -> bool {
     let bit = button_bit(button);
-    HELD_BUTTONS.fetch_and(!bit, Ordering::SeqCst) & bit != 0
+    let held = HELD_BUTTONS.fetch_and(!bit, Ordering::SeqCst) & bit != 0;
+    if held {
+        post(WM_RELEASED, 0, 0);
+    }
+    held
 }
 
 fn handle_key(message: u32, vk: u16) -> bool {
@@ -223,9 +231,15 @@ fn handle_key(message: u32, vk: u16) -> bool {
             HELD_KEY.store(vk as u32, Ordering::SeqCst);
             true
         }
-        WM_KEYUP | WM_SYSKEYUP => HELD_KEY
-            .compare_exchange(vk as u32, 0, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok(),
+        WM_KEYUP | WM_SYSKEYUP => {
+            let held = HELD_KEY
+                .compare_exchange(vk as u32, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok();
+            if held {
+                post(WM_RELEASED, 0, 0);
+            }
+            held
+        }
         _ => false,
     }
 }

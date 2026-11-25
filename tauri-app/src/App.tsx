@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LazyMotion, domAnimation, useReducedMotion } from "motion/react";
-import { ScanSearch, Settings, SquarePen } from "lucide-react";
+import { Plus, ScanSearch, Settings } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -9,7 +9,7 @@ import { HintGroup } from "@/components/popup/Hint";
 import { IconButton } from "@/components/popup/IconButton";
 import { Island, type Shape, type Visibility } from "@/components/popup/Island";
 import { AsideOrb } from "@/components/mascot";
-import { ACTION_LABEL, AnswerActions, ContextCard, ContextPreview, StepBar, type Action, type Context } from "@/components/popup/Context";
+import { AnswerActions, ContextCard, ContextPreview, StepBar, type Context } from "@/components/popup/Context";
 import { ScrollArea, scrollToEnd } from "@/components/popup/ScrollArea";
 import { StatusLine } from "@/components/popup/StatusLine";
 import * as motion from "@/lib/motion";
@@ -18,14 +18,13 @@ import { ORB_MOOD, isMood, type Expression, type Mood } from "@/lib/face";
 type Message = { role: "user" | "assistant" | "error"; text: string; status?: string; context?: Context };
 type Turn = { question: string; context?: Context; answer?: Message };
 
-const BAR = 56;
+const BAR = 52;
 const PANEL_MAX = 480;
 const SLEEP_AFTER_MS = 25_000;
 const SURPRISE_SUMMONS = 3;
 const SURPRISE_WINDOW_MS = 20_000;
 const SURPRISE_MS = 1400;
 const WINCE_MS = 1100;
-
 
 function toTurns(messages: Message[]): Turn[] {
   const turns: Turn[] = [];
@@ -42,10 +41,10 @@ function plainAnswer(text: string) {
   return fenced ? fenced[1] : text.trim();
 }
 
-/** A captured region that arrives this soon before a summon belongs to that summon. */
 const CAPTURE_FRESH_MS = 4000;
-/** Dragging the orb further than this starts a capture instead of a click. */
 const DRAG_PX = 8;
+const ORB_Y_DEFAULT = 0.3;
+const ORB_SIZE = 64;
 
 function useDarkLook() {
   const read = () => document.documentElement.dataset.theme === "dark";
@@ -58,16 +57,6 @@ function useDarkLook() {
   return dark;
 }
 
-/** Where the orb is docked: its centre, as a share of the screen height. */
-/** Where the orb sits on the edge by default: its centre, as a share of the screen height. */
-const ORB_Y_DEFAULT = 0.3;
-const ORB_SIZE = 64;
-
-/**
- * Reports the clickable parts of the strip (elements marked `data-hit`: the orb, and the panel
- * while it's shown) to Rust, which keeps everything else click-through. Measured 20 times a second,
- * so animations are followed closely enough without a per-frame loop.
- */
 function useHitRects() {
   useEffect(() => {
     let sent = "";
@@ -104,12 +93,8 @@ function App() {
   const [surprised, setSurprised] = useState(false);
   const [wincing, setWincing] = useState(false);
   const summons = useRef<number[]>([]);
-  // What the user handed Aside for their next question, and when a capture last arrived.
   const [context, setContext] = useState<Context | null>(null);
-  const contextRef = useRef(context);
-  contextRef.current = context;
   const captureAt = useRef(0);
-  // A drag on the orb: mostly vertical moves it along the edge; anything else starts a capture.
   const orbDrag = useRef<{ x: number; y: number; from: number; mode: "move" | "capture" | null } | null>(null);
   const [orbY, setOrbY] = useState(ORB_Y_DEFAULT);
   useEffect(() => {
@@ -118,9 +103,7 @@ function App() {
   useEffect(() => {
     document.documentElement.style.setProperty("--home-orb-y", `${orbY * 100}vh`);
   }, [orbY]);
-  // "Show me": the steps lit up on screen from the latest answer about a capture.
   const [steps, setSteps] = useState<{ index: number; count: number } | null>(null);
-  // Width of the bar's button hint while it shows; the input fades out underneath it.
   const [hintWidth, setHintWidth] = useState<number | null>(null);
 
   const [vis, setVis] = useState<Visibility>("hidden");
@@ -139,16 +122,13 @@ function App() {
   const done = !streaming && last?.role === "assistant" && !!last.text;
   const failed = !streaming && last?.role === "error";
   const placeholder = context
-    ? context.kind === "text"
-      ? "Ask about the selection"
-      : "Ask about the capture"
+    ? "Press Enter, or ask anything"
     : panelOpen
       ? "Ask a follow-up"
       : "Ask anything";
   const errorCount = messages.filter((m) => m.role === "error").length;
   const panelHeight = Math.min(BAR + contentHeight, PANEL_MAX);
 
-  // Most urgent first: what it is doing now, then how it feels about the last thing that happened.
   const expression: Expression =
     surprised
       ? "surprised"
@@ -290,7 +270,6 @@ function App() {
     if (panelOpen) setInput("");
   }, [panelOpen]);
 
-  // An error makes it wince once, then it stays concerned until something else happens.
   useEffect(() => {
     if (!errorCount) return;
     setWincing(true);
@@ -298,7 +277,6 @@ function App() {
     return () => window.clearTimeout(t);
   }, [errorCount]);
 
-  // Left open with nothing happening, it dozes off; anything the user does wakes it.
   useEffect(() => {
     setSleepy(false);
     if (vis !== "open" || streaming) return;
@@ -326,22 +304,19 @@ function App() {
     return () => observer.disconnect();
   }, []);
 
-  /** Asks the typed question, or runs an action on the context (Enter with nothing typed explains it). */
-  function send(action?: Action) {
+  /** Sends the typed question, or lets Aside infer what to do with the selection/capture. */
+  function send() {
     const text = input.trim();
     if (streaming || (!text && !context)) return;
-    const act: Action | undefined = action ?? (!text && context ? "explain" : undefined);
-    const what = context?.kind === "image" ? "the capture" : "the selection";
-    const label = act ? `${ACTION_LABEL[act]} ${what}` : text;
     stickToBottom.current = true;
-    setMessages((prev) => [...prev, { role: "user", text: label, context: context ?? undefined }]);
+    setMessages((prev) => [...prev, { role: "user", text, context: context ?? undefined }]);
     setMood(null);
     if (panelOpen || context) setInput("");
     setStreaming(true);
     invoke("ask", {
-      text: act ? "" : text,
+      text,
       selection: context?.kind === "text" ? context.text : null,
-      action: act ?? null,
+      action: null,
       withImage: context?.kind === "image",
     });
     setContext(null);
@@ -359,7 +334,6 @@ function App() {
     if (lastAnswer) navigator.clipboard.writeText(plainAnswer(lastAnswer)).catch(() => {});
   }
 
-  /** Pastes the answer over the selection in the user's app, and closes. */
   function replaceSelection() {
     if (!canReplace || !lastAnswer) return;
     invoke("replace_selection", { text: plainAnswer(lastAnswer) });
@@ -379,13 +353,11 @@ function App() {
   }
 
   const bar = (
-    <div className="flex h-full items-center gap-2 pr-3 pl-5">
+    <div className="flex h-full items-center gap-2 pr-3 pl-4">
       <input
         ref={inputRef}
         value={input}
-        onChange={(e) => {
-          setInput(e.currentTarget.value);
-        }}
+        onChange={(e) => setInput(e.currentTarget.value)}
         onKeyDown={(e) => {
           const key = e.key.toLowerCase();
           if (e.key === "Enter" && e.ctrlKey) {
@@ -393,9 +365,6 @@ function App() {
             replaceSelection();
           } else if (e.key === "Enter") {
             send();
-          } else if (e.ctrlKey && !e.shiftKey && (key === "t" || key === "r") && contextRef.current?.kind === "text") {
-            e.preventDefault();
-            send(key === "t" ? "translate" : "rewrite");
           } else if (e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp") && steps && steps.index >= 0) {
             e.preventDefault();
             step(e.key === "ArrowDown" ? 1 : -1);
@@ -416,14 +385,16 @@ function App() {
         className="h-full min-w-0 flex-1 bg-transparent text-input text-title caret-caret outline-none placeholder:text-muted disabled:text-muted"
       />
       <HintGroup active={vis === "open"} onWidth={setHintWidth}>
-        <IconButton label="Capture part of the screen" onClick={() => invoke("start_capture")}>
+        <IconButton label="Capture screen" onClick={() => invoke("start_capture")}>
           <ScanSearch aria-hidden />
         </IconButton>
+        {messages.length > 0 && (
+          <IconButton label="New chat" onClick={newChat} disabled={streaming}>
+            <Plus aria-hidden />
+          </IconButton>
+        )}
         <IconButton label="Settings" onClick={() => invoke("open_settings_window")}>
           <Settings aria-hidden />
-        </IconButton>
-        <IconButton label="New chat" onClick={newChat} disabled={streaming}>
-          <SquarePen aria-hidden />
         </IconButton>
       </HintGroup>
     </div>
@@ -434,13 +405,13 @@ function App() {
       <div ref={contentRef} aria-live="polite" className="island-content">
         <div className="island-sheet">
           {turns.map((turn, i) => (
-            <section key={i} className="mt-6 first:mt-0">
+            <section key={i} className="mt-5 first:mt-0">
               {turn.context && (
-                <div className="mb-2">
+                <div className="mb-1.5">
                   <ContextPreview context={turn.context} lines={2} />
                 </div>
               )}
-              <p className="line-clamp-2 text-meta text-muted">{turn.question}</p>
+              {turn.question && <p className="line-clamp-2 text-meta text-faint">{turn.question}</p>}
               <div className="mt-2">
                 <TurnAnswer answer={turn.answer} complete={!streaming || i < turns.length - 1} />
               </div>
@@ -451,7 +422,6 @@ function App() {
           {context && (
             <ContextCard
               context={context}
-              onAction={(action) => send(action)}
               onRemove={() => {
                 setContext(null);
                 inputRef.current?.focus();
@@ -470,7 +440,7 @@ function App() {
           vis={vis}
           shape={shape}
           panelHeight={panelHeight}
-          panelRadius={dark ? 24 : 20}
+          panelRadius={20}
           errorKey={errorCount}
           streaming={streaming}
           reduce={reduce}
@@ -498,12 +468,9 @@ function App() {
             "data-hit": true,
             role: "button",
             "aria-label": vis === "hidden" ? "Open Aside" : "Close Aside",
-            // Click summons or closes. Drag up or down to move the orb along the edge (remembered);
-            // drag away from the edge to capture part of the screen (drag-to-ask).
             onPointerDown: (e) => {
               orbDrag.current = { x: e.clientX, y: e.clientY, from: orbY, mode: null };
               e.currentTarget.setPointerCapture(e.pointerId);
-              // Keep the strip taking the mouse while dragging, even off the orb's last known spot.
               invoke("set_hit_hold", { hold: true });
             },
             onPointerMove: (e) => {

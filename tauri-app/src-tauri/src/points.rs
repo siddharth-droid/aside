@@ -131,6 +131,7 @@ pub fn show(app: &AppHandle, points: &[Point]) {
         let _ = window.set_ignore_cursor_events(true);
     }
     let count = payload.points.len();
+    crate::diag::info(format!("show me: {count} point(s)"));
     let _ = app.emit_to(POINTER_LABEL, "points-show", payload);
     let _ = app.emit_to(POPUP_LABEL, "ai-points", CountPayload { count });
 }

@@ -29,9 +29,14 @@ async fn check(app: &AppHandle) {
         return;
     };
     // Offline, or no release published yet: try again next time.
-    if let Ok(Some(update)) = updater.check().await {
-        *app.state::<UpdateState>().available.lock().unwrap() = Some(update.version.clone());
-        let _ = app.emit("update-available", update.version);
+    match updater.check().await {
+        Ok(Some(update)) => {
+            crate::diag::info(format!("update available: {}", update.version));
+            *app.state::<UpdateState>().available.lock().unwrap() = Some(update.version.clone());
+            let _ = app.emit("update-available", update.version);
+        }
+        Ok(None) => crate::diag::info("up to date"),
+        Err(err) => crate::diag::warn(format!("update check failed: {err}")),
     }
 }
 
