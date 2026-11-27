@@ -1,18 +1,18 @@
-# Aside
+# Aside (Tauri app)
 
-A quick-answer AI popup for Windows. Press your trigger from any app, ask, read the answer, and get back to work.
-
-- Opens in place with a user-defined global trigger (modifier plus mouse button or key)
-- Looks like part of Windows: acrylic, system font, accent colour and theme
-- Bring your own DeepSeek key, plus an optional Tavily key for web search
-- Keys are stored in Windows Credential Manager; conversations stay in memory only
+Native Windows desktop app source for [Aside](https://aside.siddharthnegi.dev/). See the [root README](../README.md) for the full feature overview, architecture, and privacy model.
 
 ## Development
 
-Requires Node.js, Rust and the Tauri 2 prerequisites for Windows.
+Requires Windows 10/11, Node.js 22+, Rust stable, the Tauri 2 Windows prerequisites, and LLVM (`LIBCLANG_PATH` for `whisper-rs`).
 
 ```sh
-cd tauri-app
 npm install
 npm run tauri dev
+```
+
+Build the NSIS installer:
+
+```sh
+npm run tauri build -- --bundles nsis
 ```
