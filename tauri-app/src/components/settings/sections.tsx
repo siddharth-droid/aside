@@ -8,7 +8,7 @@ const errorText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 /* ---------- Providers ---------- */
 
-export type ProviderId = "auto" | "openai" | "anthropic" | "gemini" | "deepseek" | "openrouter" | "ollama" | "custom";
+export type ProviderId = "auto" | "openai" | "anthropic" | "gemini" | "grok" | "deepseek" | "openrouter" | "ollama" | "custom";
 
 export type AiConfig = {
   provider: ProviderId;
@@ -32,6 +32,7 @@ export const PROVIDERS: ProviderMeta[] = [
   { id: "openai", label: "OpenAI", defaultModel: "gpt-4o-mini", placeholder: "sk-proj-…", keyLink: "https://platform.openai.com/api-keys" },
   { id: "anthropic", label: "Claude", defaultModel: "claude-sonnet-4-5", placeholder: "sk-ant-…", keyLink: "https://console.anthropic.com/settings/keys" },
   { id: "gemini", label: "Gemini", defaultModel: "gemini-2.5-flash", placeholder: "AIza…", keyLink: "https://aistudio.google.com/apikey" },
+  { id: "grok", label: "Grok", defaultModel: "grok-3", placeholder: "xai-…", keyLink: "https://console.x.ai/" },
   { id: "deepseek", label: "DeepSeek", defaultModel: "deepseek-chat", placeholder: "sk-…", keyLink: "https://platform.deepseek.com/api_keys" },
   { id: "openrouter", label: "OpenRouter", defaultModel: "openai/gpt-4o-mini", placeholder: "sk-or-…", keyLink: "https://openrouter.ai/keys" },
   { id: "ollama", label: "Ollama", defaultModel: "qwen3:8b", placeholder: "http://localhost:11434/v1", local: true, needsUrl: true, defaultUrl: "http://localhost:11434/v1" },

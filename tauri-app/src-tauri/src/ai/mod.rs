@@ -134,6 +134,18 @@ fn build_provider(app: &AppHandle, choice: ProviderChoice, config: &AiConfig) ->
                 pick_model(&config.model, gemini::DEFAULT_MODEL),
             )))
         }
+        ProviderChoice::Grok => {
+            let key = key_for("grok", "XAI_API_KEY").ok_or("Add your Grok (xAI) API key in Settings.")?;
+            let (on_status, on_clear) = status_callbacks(app);
+            Ok(Box::new(openai_compat::OpenAiCompat::new(
+                "Grok",
+                "https://api.x.ai/v1".into(),
+                pick_model(&config.model, "grok-3"),
+                Some(key),
+                on_status,
+                on_clear,
+            )))
+        }
         ProviderChoice::Deepseek => {
             let key = key_for("deepseek", "DEEPSEEK_API_KEY").ok_or("Add your DeepSeek API key in Settings.")?;
             let (on_status, on_clear) = status_callbacks(app);
@@ -203,6 +215,7 @@ fn build_provider(app: &AppHandle, choice: ProviderChoice, config: &AiConfig) ->
                 ProviderChoice::Openai,
                 ProviderChoice::Anthropic,
                 ProviderChoice::Gemini,
+                ProviderChoice::Grok,
                 ProviderChoice::Deepseek,
                 ProviderChoice::Openrouter,
             ] {
@@ -223,6 +236,7 @@ fn resolved_choice(config: &AiConfig) -> Option<ProviderChoice> {
         (ProviderChoice::Openai, "openai", "OPENAI_API_KEY"),
         (ProviderChoice::Anthropic, "anthropic", "ANTHROPIC_API_KEY"),
         (ProviderChoice::Gemini, "gemini", "GEMINI_API_KEY"),
+        (ProviderChoice::Grok, "grok", "XAI_API_KEY"),
         (ProviderChoice::Deepseek, "deepseek", "DEEPSEEK_API_KEY"),
         (ProviderChoice::Openrouter, "openrouter", "OPENROUTER_API_KEY"),
     ] {

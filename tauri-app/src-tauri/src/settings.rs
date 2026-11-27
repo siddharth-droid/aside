@@ -134,6 +134,7 @@ pub enum ProviderChoice {
     Openai,
     Anthropic,
     Gemini,
+    Grok,
     Deepseek,
     Openrouter,
     Ollama,

@@ -53,7 +53,7 @@ export default function Welcome() {
           <p className="welcome-lede">Use any key you already have, or pick Ollama to stay completely local.</p>
           <div className="set-card">
             <div role="radiogroup" aria-label="AI provider" className="provider-bar">
-              {PROVIDERS.slice(0, 6).map((p) => (
+              {PROVIDERS.slice(0, 7).map((p) => (
                 <button
                   key={p.id}
                   type="button"

@@ -7,6 +7,7 @@ const GEMINI_TARGET: &str = "com.sidha.aside/gemini_api_key";
 const VISION_TARGET: &str = "com.sidha.aside/vision_api_key";
 const OPENAI_TARGET: &str = "com.sidha.aside/openai_api_key";
 const ANTHROPIC_TARGET: &str = "com.sidha.aside/anthropic_api_key";
+const GROK_TARGET: &str = "com.sidha.aside/grok_api_key";
 const OPENROUTER_TARGET: &str = "com.sidha.aside/openrouter_api_key";
 const CUSTOM_TARGET: &str = "com.sidha.aside/custom_api_key";
 
@@ -16,6 +17,7 @@ fn target_for(provider: &str) -> Result<&'static str, String> {
         "gemini" => Ok(GEMINI_TARGET),
         "openai" => Ok(OPENAI_TARGET),
         "anthropic" => Ok(ANTHROPIC_TARGET),
+        "grok" => Ok(GROK_TARGET),
         "openrouter" => Ok(OPENROUTER_TARGET),
         "custom" => Ok(CUSTOM_TARGET),
         "vision" => Ok(VISION_TARGET),
