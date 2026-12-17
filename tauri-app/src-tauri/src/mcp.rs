@@ -160,7 +160,7 @@ impl StdioSession {
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": { "name": "Aside", "version": "0.1.0" }
+                "clientInfo": { "name": "Aside", "version": env!("CARGO_PKG_VERSION") }
             }),
         )?;
         self.notify("notifications/initialized", json!({}))?;
@@ -616,7 +616,7 @@ async fn http_rpc(
                 "params": {
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {},
-                    "clientInfo": { "name": "Aside", "version": "0.1.0" }
+                    "clientInfo": { "name": "Aside", "version": env!("CARGO_PKG_VERSION") }
                 }
             }),
         )
