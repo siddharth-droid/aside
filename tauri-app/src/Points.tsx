@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { Pointer } from "@/components/mascot/Pointer";
 import { MOOD, type Rect } from "@/components/mascot/tokens";
@@ -16,14 +17,15 @@ const DONE_MS = 700;
  * "Show me": a full-screen, click-through overlay that lights up things in the user's capture.
  * The current step gets the spark-and-halo from docs/mascot.md and a label; later steps wait as
  * faint numbered halos. Clicking inside the current step (the user really clicks their app; this
- * window never takes clicks) moves on.
+ * window never takes clicks) moves on, or re-captures the approved area in follow-along mode.
  */
 export default function Points() {
   const [show, setShow] = useState<Show | null>(null);
   const [active, setActive] = useState(0);
   const [leaving, setLeaving] = useState(false);
-  const stateRef = useRef({ show, active });
-  stateRef.current = { show, active };
+  const [guiding, setGuiding] = useState(false);
+  const stateRef = useRef({ show, active, guiding });
+  stateRef.current = { show, active, guiding };
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -40,8 +42,17 @@ export default function Points() {
           report(0, e.payload.points.length);
         }
       }),
+      listen<{ guiding: boolean; checking: boolean }>("points-guiding", (e) => {
+        setGuiding(e.payload.guiding);
+      }),
+      listen("points-clear-now", () => {
+        setShow(null);
+        setActive(0);
+        setLeaving(false);
+      }),
       listen("points-hide", () => {
         setLeaving(true);
+        setGuiding(false);
         window.setTimeout(() => {
           setShow(null);
           setActive(0);
@@ -55,7 +66,7 @@ export default function Points() {
         report(next, show.points.length);
       }),
       listen<{ x: number; y: number }>("pointer-click", (e) => {
-        const { show, active } = stateRef.current;
+        const { show, active, guiding } = stateRef.current;
         const spot = show?.points[active];
         if (!show || !spot) return;
         const x = (e.payload.x - show.origin.x) / show.scale;
@@ -66,9 +77,20 @@ export default function Points() {
         if (active < show.points.length - 1) {
           setActive(active + 1);
           report(active + 1, show.points.length);
+        } else if (guiding) {
+          setShow(null);
+          setActive(0);
+          invoke("advance_guide").catch(() => {});
         } else {
           report(-1, show.points.length);
-          window.setTimeout(() => setLeaving(true), DONE_MS);
+          window.setTimeout(() => {
+            setLeaving(true);
+            window.setTimeout(() => {
+              setShow(null);
+              setActive(0);
+              invoke("finish_points").catch(() => {});
+            }, 300);
+          }, DONE_MS);
         }
       }),
     ];
@@ -113,7 +135,8 @@ export default function Points() {
             }}
           >
             {show.points.length > 1 && <b>{active + 1}</b>}
-            {spot.label || "Here"}
+            <span>{spot.label || "Here"}</span>
+            {guiding && <span style={{ opacity: 0.65 }}> · Esc to stop</span>}
           </div>
         </>
       )}

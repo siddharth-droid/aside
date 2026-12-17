@@ -1,4 +1,4 @@
-import { AboutSection, GeneralSection, MemorySection, ModelSection, PrivacySection } from "@/components/settings/sections";
+import { AboutSection, ActionsSection, GeneralSection, MemorySection, ModelSection, PrivacySection, ToolsSection, VoiceSection } from "@/components/settings/sections";
 
 function Settings() {
   return (
@@ -9,6 +9,9 @@ function Settings() {
       </header>
       <ModelSection />
       <GeneralSection />
+      <ActionsSection />
+      <VoiceSection />
+      <ToolsSection />
       <MemorySection />
       <PrivacySection />
       <AboutSection />

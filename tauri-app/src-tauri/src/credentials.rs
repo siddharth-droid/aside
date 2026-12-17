@@ -10,6 +10,8 @@ const ANTHROPIC_TARGET: &str = "com.sidha.aside/anthropic_api_key";
 const GROK_TARGET: &str = "com.sidha.aside/grok_api_key";
 const OPENROUTER_TARGET: &str = "com.sidha.aside/openrouter_api_key";
 const CUSTOM_TARGET: &str = "com.sidha.aside/custom_api_key";
+const GROQ_TARGET: &str = "com.sidha.aside/groq_api_key";
+const ELEVENLABS_TARGET: &str = "com.sidha.aside/elevenlabs_api_key";
 
 fn target_for(provider: &str) -> Result<&'static str, String> {
     match provider.trim().to_ascii_lowercase().as_str() {
@@ -20,6 +22,8 @@ fn target_for(provider: &str) -> Result<&'static str, String> {
         "grok" => Ok(GROK_TARGET),
         "openrouter" => Ok(OPENROUTER_TARGET),
         "custom" => Ok(CUSTOM_TARGET),
+        "groq" => Ok(GROQ_TARGET),
+        "elevenlabs" => Ok(ELEVENLABS_TARGET),
         "vision" => Ok(VISION_TARGET),
         "tavily" => Ok(TAVILY_TARGET),
         other => Err(format!("Unknown provider: {other}")),
@@ -31,20 +35,39 @@ pub fn read_provider_key(provider: &str) -> Option<String> {
     platform::read(target).ok().flatten()
 }
 
-pub fn read_deepseek_key() -> Option<String> {
-    platform::read(DEEPSEEK_TARGET).ok().flatten()
-}
-
-pub fn read_gemini_key() -> Option<String> {
-    platform::read(GEMINI_TARGET).ok().flatten()
-}
-
 pub fn read_vision_key() -> Option<String> {
     platform::read(VISION_TARGET).ok().flatten()
 }
 
 pub fn read_tavily_key() -> Option<String> {
     platform::read(TAVILY_TARGET).ok().flatten()
+}
+
+fn mcp_target(server_id: &str) -> Result<String, String> {
+    let clean: String = server_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        return Err("Invalid MCP server ID.".into());
+    }
+    Ok(format!("com.sidha.aside/mcp_token_{clean}"))
+}
+
+pub fn read_mcp_token(server_id: &str) -> Option<String> {
+    let target = mcp_target(server_id).ok()?;
+    platform::read(&target).ok().flatten()
+}
+
+pub fn save_mcp_token(server_id: &str, token: &str) -> Result<(), String> {
+    let target = mcp_target(server_id)?;
+    save(&target, token)
+}
+
+pub fn remove_mcp_token(server_id: &str) -> Result<(), String> {
+    let target = mcp_target(server_id)?;
+    platform::delete(&target)
 }
 
 fn save(target: &str, key: &str) -> Result<(), String> {

@@ -72,23 +72,28 @@ The one thing Aside keeps beyond a session. It removes the friction of repeating
 
 ## Roadmap
 
-- **v1 (now):**
+- **v1 (built):**
   1. The docked orb as Aside's home, with the answer panel opening out of it.
   2. The selection comes along on summon, with explain, translate and rewrite as one-key actions.
   3. Copy and replace-selection on answers.
   4. Drag the orb onto a region to capture it.
   5. Memory: flags, the curator, and a memory page in Settings.
 - **v2 (built 23 Nov 2026):** show me. For where-is and how-to questions about a captured region, the answer lights up the things to click on the real screen, in order: a spark from the orb and a halo that hugs each element, with a short label. Clicking the lit element moves on to the next step. Points only land inside what the user captured.
-- **v3 (now): ready for other people.** Everything a stranger needs to install Aside and trust it:
+- **v3 (built 24 Nov 2026): ready for other people.** Everything a stranger needs to install Aside and trust it:
   1. A Windows installer, then auto-update.
   2. First-run setup: the trigger, a key, and a short demo of selection and capture.
   3. A privacy screen that says what is sent where (selection, captures, memory).
   4. Settings restyled to match the panel.
   5. Polish: the panel folds into the orb on close, the orb can be dragged along the edge and remembers where, a concerned mood, a "translate to" language, and the strip follows the monitor in use.
   6. A download link on the website.
-- **v4:** voice (push-to-talk, optional).
-- **Later:** follow-along guidance for show me (re-checking the captured area after each click, with a visible "guiding" indicator and an obvious stop).
-- **Out:** looking at the screen without being asked (active-window capture, background watching), proactive suggestions, and acting on the user's behalf.
+- **v4 (built):** voice (push-to-talk with local Whisper or cloud speech-to-text, and optional read-aloud answers).
+- **v5 (built 2 Dec 2026):**
+  1. **Follow-along show me:** re-check the user-captured area after each click once the UI settles, light up the next step until the task is done, optionally speak each step aloud, and keep an obvious "Guiding · Esc to stop" indicator active throughout.
+  2. **Zero-key setup:** one-click OpenRouter sign-in (OAuth PKCE), live auto-detection of local models (Ollama and LM Studio, with installed model lists), and optional bridges to installed local AI CLIs (`claude`, `codex`, `gemini`).
+  3. **Custom quick actions and file drop:** user-defined one-key selection actions (with optional instant replace) alongside the defaults, plus dropping files (images, code, text, PDFs) onto the orb as context.
+  4. **Opt-in MCP tools with "ask first" approval:** connect local or HTTP MCP servers in Settings; read-only tools can run with a status line, while any write or untrusted tool pauses with an inline Allow / Deny confirmation inside the panel.
+  5. **Memory hardening and export:** deterministic secret scrubbing before memory is written to disk (stripping API keys, tokens, JWTs and private keys), plus opening or exporting memory as plain Markdown from Settings.
+- **Out:** looking at the screen without being asked (active-window capture, background watching), proactive suggestions, background cron routines, multi-bot workspaces, and acting without explicit user approval.
 
 ## Brand Commitments
 

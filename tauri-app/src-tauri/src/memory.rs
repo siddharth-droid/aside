@@ -8,13 +8,80 @@
 //! - Settings shows every entry; the user can edit, delete, clear, or turn memory off.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::ai::{self, Message, Role};
+
+/// Deterministic secret patterns scrubbed before sending transcripts to the curator
+/// or persisting any memory entry to disk (PRODUCT.md v5).
+fn secret_patterns() -> &'static [Regex] {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        [
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+            r"\bsk-(?:proj|ant|or-v1|live|test)-[A-Za-z0-9_-]{16,}\b",
+            r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b",
+            r"\bsk_[0-9a-fA-F]{32,}\b",
+            r"\bxai-[A-Za-z0-9_-]{20,}\b",
+            r"\bAIza[0-9A-Za-z_-]{35}\b",
+            r"\bgh[pousr]_[A-Za-z0-9_]{36,}\b",
+            r"\bgithub_pat_[A-Za-z0-9_]{22,}\b",
+            r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b",
+            r"\bAKIA[0-9A-Z]{16}\b",
+            r"\bgsk_[A-Za-z0-9]{20,}\b",
+            r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}",
+            r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
+            r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s:@/]+:[^\s@/]+@",
+            r#"(?i)\b(?:password|passwd|pwd|api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}["']?"#,
+        ]
+        .into_iter()
+        .filter_map(|p| Regex::new(p).ok())
+        .collect()
+    })
+}
+
+/// Replaces any detected API keys, tokens, JWTs, PEM blocks, or credentials with `[REDACTED]`.
+pub fn scrub_secrets(input: &str) -> String {
+    let mut out = input.to_string();
+    for re in secret_patterns() {
+        if re.is_match(&out) {
+            out = re.replace_all(&out, "[REDACTED]").into_owned();
+        }
+    }
+    out
+}
+
+fn contains_secret(input: &str) -> bool {
+    secret_patterns().iter().any(|re| re.is_match(input))
+}
+
+fn render_markdown(entries: &[Entry]) -> String {
+    let mut out = String::from("# Aside memory\n");
+    let prefs: Vec<&Entry> = entries.iter().filter(|e| e.kind == "preference").collect();
+    let facts: Vec<&Entry> = entries.iter().filter(|e| e.kind != "preference").collect();
+
+    if !prefs.is_empty() {
+        out.push_str("\n## How I like answers\n\n");
+        for e in prefs {
+            out.push_str(&format!("- {} ({})\n", e.text, e.confirmed));
+        }
+    }
+    if !facts.is_empty() {
+        out.push_str("\n## About me and my work\n\n");
+        for e in facts {
+            out.push_str(&format!("- {} ({})\n", e.text, e.confirmed));
+        }
+    }
+    if entries.is_empty() {
+        out.push_str("\nNo remembered entries yet.\n");
+    }
+    out
+}
 
 const MAX_ENTRIES: usize = 30;
 const MAX_CHARS: usize = 2_400;
@@ -79,7 +146,16 @@ impl MemoryState {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|err| format!("Couldn't save memory: {err}"))?;
         }
-        let text = serde_json::to_string_pretty(file).map_err(|err| err.to_string())?;
+        let mut clean = file.clone();
+        clean.entries.retain_mut(|entry| {
+            let scrubbed = scrub_secrets(&entry.text);
+            if scrubbed.trim().is_empty() || scrubbed.trim() == "[REDACTED]" {
+                return false;
+            }
+            entry.text = scrubbed;
+            true
+        });
+        let text = serde_json::to_string_pretty(&clean).map_err(|err| err.to_string())?;
         std::fs::write(path, text).map_err(|err| format!("Couldn't save memory: {err}"))
     }
 
@@ -132,7 +208,8 @@ pub async fn curate(app: &AppHandle, transcript: &[Message], notes: &[String]) {
     let mut text = String::new();
     for message in transcript {
         let who = if message.role == Role::User { "User" } else { "Aside" };
-        text.push_str(&format!("{who}: {}\n\n", message.text));
+        let safe = scrub_secrets(&message.text);
+        text.push_str(&format!("{who}: {safe}\n\n"));
     }
     if text.len() > MAX_TRANSCRIPT_CHARS {
         let cut = text.len() - MAX_TRANSCRIPT_CHARS;
@@ -140,10 +217,16 @@ pub async fn curate(app: &AppHandle, transcript: &[Message], notes: &[String]) {
         text = text[cut..].to_string();
     }
 
+    let safe_notes: Vec<String> = notes
+        .iter()
+        .filter(|n| !contains_secret(n))
+        .map(|n| scrub_secrets(n))
+        .collect();
+
     let input = serde_json::json!({
         "today": today,
         "current_memory": current.iter().map(|e| serde_json::json!({ "text": e.text, "kind": e.kind, "confirmed": e.confirmed })).collect::<Vec<_>>(),
-        "notes_from_this_conversation": notes,
+        "notes_from_this_conversation": safe_notes,
         "conversation": text,
     });
 
@@ -157,8 +240,12 @@ pub async fn curate(app: &AppHandle, transcript: &[Message], notes: &[String]) {
     let mut file = state.file.lock().unwrap();
     let mut next = Vec::new();
     let mut total = 0;
-    for (text, kind, confirmed) in entries {
-        if next.len() >= MAX_ENTRIES || total + text.len() > MAX_CHARS {
+    for (raw_text, kind, confirmed) in entries {
+        if contains_secret(&raw_text) {
+            continue;
+        }
+        let text = scrub_secrets(&raw_text);
+        if text.trim().is_empty() || next.len() >= MAX_ENTRIES || total + text.len() > MAX_CHARS {
             break;
         }
         total += text.len();
@@ -261,7 +348,10 @@ pub fn set_memory_enabled(app: AppHandle, state: State<'_, MemoryState>, enabled
 
 #[tauri::command]
 pub fn update_memory_entry(app: AppHandle, state: State<'_, MemoryState>, id: u64, text: String) -> Result<(), String> {
-    let text: String = text.trim().chars().take(MAX_ENTRY_CHARS).collect();
+    if contains_secret(&text) {
+        return Err("Memory doesn't store API keys, tokens, or passwords.".into());
+    }
+    let text: String = scrub_secrets(&text).trim().chars().take(MAX_ENTRY_CHARS).collect();
     let snapshot = {
         let mut file = state.file.lock().unwrap();
         if text.is_empty() {
@@ -301,6 +391,42 @@ pub fn clear_memory(app: AppHandle, state: State<'_, MemoryState>) -> Result<(),
     Ok(())
 }
 
+#[tauri::command]
+pub async fn open_memory_file(app: AppHandle, state: State<'_, MemoryState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = state
+        .path
+        .clone()
+        .ok_or("The memory file location could not be found.")?;
+    if !path.exists() {
+        let snapshot = state.file.lock().unwrap().clone();
+        state.save(&snapshot)?;
+    }
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|err| format!("Couldn't open memory file: {err}"))
+}
+
+#[tauri::command]
+pub async fn export_memory_markdown(app: AppHandle, state: State<'_, MemoryState>) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = state
+        .path
+        .clone()
+        .ok_or("The app data folder could not be found.")?;
+    let md = {
+        let file = state.file.lock().unwrap();
+        render_markdown(&file.entries)
+    };
+    let out_path = path.with_file_name("aside-memory.md");
+    if let Some(dir) = out_path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| format!("Couldn't export memory: {err}"))?;
+    }
+    std::fs::write(&out_path, &md).map_err(|err| format!("Couldn't write Markdown file: {err}"))?;
+    let _ = app.opener().open_path(out_path.to_string_lossy(), None::<&str>);
+    Ok(md)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +446,41 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "Prefers PowerShell.");
         assert_eq!(entries[0].1, "preference");
+    }
+
+    #[test]
+    fn scrubs_api_keys_jwts_and_passwords_without_touching_normal_text() {
+        let normal = "Prefers short Rust answers and uses Windows PowerShell.";
+        assert!(!contains_secret(normal));
+        assert_eq!(scrub_secrets(normal), normal);
+
+        let key = "My key is sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+        assert!(contains_secret(key));
+        assert_eq!(scrub_secrets(key), "My key is [REDACTED]");
+
+        let jwt = "Token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF1234567890";
+        assert!(contains_secret(jwt));
+        assert_eq!(scrub_secrets(jwt), "Token [REDACTED]");
+
+        let db = "Connect via postgresql://admin:supersecret99@db.local/prod";
+        assert!(contains_secret(db));
+        assert!(scrub_secrets(db).contains("[REDACTED]"));
+
+        let pwd = "password = my_secret_passphrase";
+        assert!(contains_secret(pwd));
+        assert_eq!(scrub_secrets(pwd), "[REDACTED]");
+    }
+
+    #[test]
+    fn renders_grouped_markdown_export() {
+        let entries = vec![
+            Entry { id: 1, text: "Keep answers brief.".into(), kind: "preference".into(), confirmed: "2026-12-01".into() },
+            Entry { id: 2, text: "Builds Tauri apps on Windows.".into(), kind: "fact".into(), confirmed: "2026-12-02".into() },
+        ];
+        let md = render_markdown(&entries);
+        assert!(md.contains("## How I like answers"));
+        assert!(md.contains("- Keep answers brief. (2026-12-01)"));
+        assert!(md.contains("## About me and my work"));
+        assert!(md.contains("- Builds Tauri apps on Windows. (2026-12-02)"));
     }
 }

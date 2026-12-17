@@ -18,6 +18,13 @@ pub const POINTER_LABEL: &str = "pointer";
 
 /// Whether the overlay is showing points (the click watcher only reports clicks while it is).
 pub static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Whether follow-along Show me is waiting for clicks or checking the next screen state.
+pub static GUIDING: AtomicBool = AtomicBool::new(false);
+
+/// True while points are on screen or follow-along guidance is in flight.
+pub fn is_active() -> bool {
+    VISIBLE.load(Ordering::SeqCst) || GUIDING.load(Ordering::SeqCst)
+}
 
 /// Where the user captured, in physical screen px, and the monitor it was on.
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +73,29 @@ struct ShowPayload {
 #[derive(Clone, Serialize)]
 struct CountPayload {
     count: usize,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct GuidePayload {
+    guiding: bool,
+    checking: bool,
+}
+
+/// Updates follow-along state across both the pointer overlay and the popup panel.
+pub fn set_guiding(app: &AppHandle, guiding: bool, checking: bool) {
+    GUIDING.store(guiding || checking, Ordering::SeqCst);
+    let payload = GuidePayload { guiding, checking };
+    let _ = app.emit_to(POINTER_LABEL, "points-guiding", payload);
+    let _ = app.emit_to(POPUP_LABEL, "ai-guiding", payload);
+}
+
+/// Immediately hides the pointer overlay before re-capturing so the halo is never photographed.
+pub fn hide_overlay_now(app: &AppHandle) {
+    VISIBLE.store(false, Ordering::SeqCst);
+    let _ = app.emit_to(POINTER_LABEL, "points-clear-now", ());
+    if let Some(window) = app.get_webview_window(POINTER_LABEL) {
+        let _ = window.hide();
+    }
 }
 
 /// Creates the hidden overlay at startup (creating windows inside commands deadlocks on Windows).
@@ -136,9 +166,19 @@ pub fn show(app: &AppHandle, points: &[Point]) {
     let _ = app.emit_to(POPUP_LABEL, "ai-points", CountPayload { count });
 }
 
-/// Clears the points (new question, new chat, or the panel closing).
+/// Clears the points and any active follow-along state (stop, new question, new chat, or dismiss).
 pub fn hide(app: &AppHandle) {
-    if !VISIBLE.swap(false, Ordering::SeqCst) {
+    let was_guiding = GUIDING.swap(false, Ordering::SeqCst);
+    let was_visible = VISIBLE.swap(false, Ordering::SeqCst);
+    if was_guiding {
+        let payload = GuidePayload { guiding: false, checking: false };
+        let _ = app.emit_to(POINTER_LABEL, "points-guiding", payload);
+        let _ = app.emit_to(POPUP_LABEL, "ai-guiding", payload);
+    }
+    if !was_visible {
+        if was_guiding {
+            let _ = app.emit_to(POPUP_LABEL, "ai-points", CountPayload { count: 0 });
+        }
         return;
     }
     let _ = app.emit_to(POINTER_LABEL, "points-hide", ());
@@ -158,6 +198,17 @@ pub fn hide(app: &AppHandle) {
 #[tauri::command]
 pub fn hide_points(app: AppHandle) {
     hide(&app);
+}
+
+/// Called by the overlay after the final step's halo finishes fading out naturally.
+#[tauri::command]
+pub fn finish_points(app: AppHandle) {
+    GUIDING.store(false, Ordering::SeqCst);
+    if VISIBLE.swap(false, Ordering::SeqCst) {
+        if let Some(window) = app.get_webview_window(POINTER_LABEL) {
+            let _ = window.hide();
+        }
+    }
 }
 
 /// Where the floating orb is, in logical px relative to the overlay: the spark leaves from it.

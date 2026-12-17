@@ -845,16 +845,25 @@
   line-height: 20px;
   text-align: center;
 }
-.welcome-sample {
-  margin: 16px 0 0;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--raised);
+.welcome-try-sample {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
   box-shadow: 0 0 0 1px var(--line);
+}
+.welcome-sample-text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
   color: var(--title);
-  font-size: 14px;
-  line-height: 21px;
-  text-align: center;
+  font-size: 13px;
+  line-height: 19px;
+  user-select: text;
+  cursor: text;
 }
 .welcome-footer {
   display: flex;
@@ -877,4 +886,24 @@
 .welcome-dots span[data-on] {
   width: 18px;
   background: var(--title);
+}
+
+/* Voice input level indicator inside the bar (monochrome, calm) */
+.voice-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 18px;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+.voice-bars span {
+  width: 2px;
+  min-height: 4px;
+  border-radius: 999px;
+  background: var(--title);
+  transition: height 75ms linear;
+}
+:root[data-reduce] .voice-bars span {
+  transition: none;
 }

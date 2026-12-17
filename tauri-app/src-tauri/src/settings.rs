@@ -138,6 +138,13 @@ pub enum ProviderChoice {
     Deepseek,
     Openrouter,
     Ollama,
+    Lmstudio,
+    #[serde(rename = "claude_cli")]
+    ClaudeCli,
+    #[serde(rename = "codex_cli")]
+    CodexCli,
+    #[serde(rename = "gemini_cli")]
+    GeminiCli,
     Custom,
 }
 
@@ -161,6 +168,49 @@ pub struct AiConfig {
     pub separate_vision: bool,
 }
 
+/// Speech-to-text backend for voice input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SttProvider {
+    #[default]
+    Local,
+    Openai,
+    Groq,
+    Elevenlabs,
+}
+
+/// Text-to-speech backend for reading answers aloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TtsProvider {
+    #[default]
+    #[serde(alias = "kokoro")]
+    Local,
+    Windows,
+    Openai,
+    Elevenlabs,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct VoiceConfig {
+    /// Hold the global shortcut to talk. Off by default so Aside never opens the microphone unexpectedly.
+    #[serde(default)]
+    pub hold_to_talk: bool,
+    #[serde(default)]
+    pub stt_provider: SttProvider,
+    #[serde(default)]
+    pub stt_model: String,
+    /// Read answers to spoken questions aloud.
+    #[serde(default)]
+    pub read_aloud: bool,
+    #[serde(default)]
+    pub tts_provider: TtsProvider,
+    #[serde(default)]
+    pub tts_model: String,
+    #[serde(default)]
+    pub tts_voice: String,
+}
+
 /// The OpenAI-compatible endpoint that answers questions about screen captures when `separate_vision` is enabled.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VisionSettings {
@@ -176,6 +226,19 @@ impl Default for VisionSettings {
         }
     }
 }
+
+/// User-defined one-key selection action (PRODUCT.md v5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickAction {
+    pub id: String,
+    pub label: String,
+    pub instruction: String,
+    /// When true and context came from a text selection, automatically paste the answer back.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+const MAX_QUICK_ACTIONS: usize = 4;
 
 #[derive(Serialize, Deserialize)]
 struct SettingsFile {
@@ -201,9 +264,13 @@ struct SettingsFile {
     /// Where the orb sits on the edge: its centre, as a share of the screen height.
     #[serde(default = "orb_y_default")]
     orb_y: f64,
-    /// Read answers to spoken questions aloud.
+    /// Read answers to spoken questions aloud (legacy top-level flag, mirrored into `voice`).
     #[serde(default)]
     read_aloud: bool,
+    #[serde(default)]
+    voice: VoiceConfig,
+    #[serde(default)]
+    custom_actions: Vec<QuickAction>,
 }
 
 fn orb_y_default() -> f64 {
@@ -222,7 +289,8 @@ pub struct SettingsState {
     onboarded: Mutex<bool>,
     translate_language: Mutex<String>,
     orb_y: Mutex<f64>,
-    read_aloud: Mutex<bool>,
+    voice: Mutex<VoiceConfig>,
+    custom_actions: Mutex<Vec<QuickAction>>,
 }
 
 impl SettingsState {
@@ -249,7 +317,14 @@ impl SettingsState {
         let onboarded = file.as_ref().is_some_and(|file| file.onboarded);
         let translate_language = file.as_ref().map(|file| file.translate_language.clone()).unwrap_or_default();
         let orb_y = file.as_ref().map_or(orb_y_default(), |file| file.orb_y.clamp(0.05, 0.95));
-        let read_aloud = file.as_ref().is_some_and(|file| file.read_aloud);
+        let mut voice = file.as_ref().map(|file| file.voice.clone()).unwrap_or_default();
+        if file.as_ref().is_some_and(|file| file.read_aloud) {
+            voice.read_aloud = true;
+        }
+        let custom_actions = file
+            .as_ref()
+            .map(|file| sanitize_quick_actions(file.custom_actions.clone()))
+            .unwrap_or_default();
         let vision = file.map(|file| file.vision).unwrap_or_default();
         Self {
             path,
@@ -263,8 +338,13 @@ impl SettingsState {
             onboarded: Mutex::new(onboarded),
             translate_language: Mutex::new(translate_language),
             orb_y: Mutex::new(orb_y),
-            read_aloud: Mutex::new(read_aloud),
+            voice: Mutex::new(voice),
+            custom_actions: Mutex::new(custom_actions),
         }
+    }
+
+    pub fn voice_config(&self) -> VoiceConfig {
+        self.voice.lock().unwrap().clone()
     }
 
     pub fn ai_config(&self) -> AiConfig {
@@ -307,6 +387,7 @@ impl SettingsState {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|err| format!("Couldn't save settings: {err}"))?;
         }
+        let voice = self.voice.lock().unwrap().clone();
         let file = SettingsFile {
             trigger: *self.trigger.lock().unwrap(),
             provider: *self.provider.lock().unwrap(),
@@ -318,11 +399,56 @@ impl SettingsState {
             onboarded: *self.onboarded.lock().unwrap(),
             translate_language: self.translate_language.lock().unwrap().clone(),
             orb_y: *self.orb_y.lock().unwrap(),
-            read_aloud: *self.read_aloud.lock().unwrap(),
+            read_aloud: voice.read_aloud,
+            voice,
+            custom_actions: self.custom_actions.lock().unwrap().clone(),
         };
         let text = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
         std::fs::write(path, text).map_err(|err| format!("Couldn't save settings: {err}"))
     }
+}
+
+fn sanitize_quick_actions(actions: Vec<QuickAction>) -> Vec<QuickAction> {
+    actions
+        .into_iter()
+        .filter_map(|a| {
+            let label: String = a.label.trim().chars().take(24).collect();
+            let instruction: String = a.instruction.trim().chars().take(400).collect();
+            if label.is_empty() || instruction.is_empty() {
+                return None;
+            }
+            let id = if a.id.trim().is_empty() {
+                format!("custom-{}", label.to_ascii_lowercase().replace(' ', "-"))
+            } else {
+                a.id.trim().chars().take(32).collect()
+            };
+            Some(QuickAction {
+                id,
+                label,
+                instruction,
+                replace: a.replace,
+            })
+        })
+        .take(MAX_QUICK_ACTIONS)
+        .collect()
+}
+
+#[tauri::command]
+pub fn get_quick_actions(state: State<'_, SettingsState>) -> Vec<QuickAction> {
+    state.custom_actions.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn set_quick_actions(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    actions: Vec<QuickAction>,
+) -> Result<Vec<QuickAction>, String> {
+    let cleaned = sanitize_quick_actions(actions);
+    *state.custom_actions.lock().unwrap() = cleaned.clone();
+    state.save()?;
+    let _ = app.emit("quick-actions-changed", &cleaned);
+    Ok(cleaned)
 }
 
 #[tauri::command]
@@ -333,7 +459,10 @@ pub fn get_ai_config(state: State<'_, SettingsState>) -> AiConfig {
 #[tauri::command]
 pub fn set_ai_config(state: State<'_, SettingsState>, config: AiConfig) -> Result<(), String> {
     let base_url = config.base_url.trim().to_string();
-    if matches!(config.provider, ProviderChoice::Ollama | ProviderChoice::Custom)
+    if matches!(
+        config.provider,
+        ProviderChoice::Ollama | ProviderChoice::Lmstudio | ProviderChoice::Custom
+    )
         && !base_url.is_empty()
         && !(base_url.starts_with("http://") || base_url.starts_with("https://"))
     {
@@ -409,17 +538,46 @@ pub fn set_translate_language(state: State<'_, SettingsState>, language: String)
 }
 
 #[tauri::command]
-pub fn get_read_aloud(state: State<'_, SettingsState>) -> bool {
-    *state.read_aloud.lock().unwrap()
+pub fn get_voice_config(state: State<'_, SettingsState>) -> VoiceConfig {
+    state.voice_config()
 }
 
 #[tauri::command]
-pub fn set_read_aloud(state: State<'_, SettingsState>, enabled: bool) -> Result<(), String> {
-    *state.read_aloud.lock().unwrap() = enabled;
-    if !enabled {
-        crate::speech::stop();
+pub fn set_voice_config(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    mut config: VoiceConfig,
+) -> Result<(), String> {
+    config.stt_model = config.stt_model.trim().to_string();
+    config.tts_model = config.tts_model.trim().to_string();
+    config.tts_voice = config.tts_voice.trim().to_string();
+    if !config.read_aloud {
+        crate::speech::stop_all(&app);
     }
-    state.save()
+    *state.voice.lock().unwrap() = config.clone();
+    state.save()?;
+    let _ = app.emit("voice-config-changed", config);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_read_aloud(state: State<'_, SettingsState>) -> bool {
+    state.voice.lock().unwrap().read_aloud
+}
+
+#[tauri::command]
+pub fn set_read_aloud(app: AppHandle, state: State<'_, SettingsState>, enabled: bool) -> Result<(), String> {
+    let config = {
+        let mut voice = state.voice.lock().unwrap();
+        voice.read_aloud = enabled;
+        voice.clone()
+    };
+    if !enabled {
+        crate::speech::stop_all(&app);
+    }
+    state.save()?;
+    let _ = app.emit("voice-config-changed", config);
+    Ok(())
 }
 
 #[tauri::command]
@@ -466,7 +624,7 @@ mod recording_events {
     use serde::Serialize;
     use tauri::{AppHandle, Emitter, Manager};
 
-    use super::{SETTINGS_LABEL, SettingsState};
+    use super::SettingsState;
     use crate::trigger::Event;
 
     #[derive(Clone, Serialize)]
@@ -490,18 +648,18 @@ mod recording_events {
                     label: trigger.label(),
                     error,
                 };
-                let _ = app.emit_to(SETTINGS_LABEL, "trigger-recorded", payload);
+                let _ = app.emit("trigger-recorded", payload);
             }
             Event::Rejected(rejection) => {
                 let payload = ErrorPayload {
                     message: rejection.message().into(),
                 };
-                let _ = app.emit_to(SETTINGS_LABEL, "trigger-record-error", payload);
+                let _ = app.emit("trigger-record-error", payload);
             }
             Event::Cancelled => {
-                let _ = app.emit_to(SETTINGS_LABEL, "trigger-record-cancelled", ());
+                let _ = app.emit("trigger-record-cancelled", ());
             }
-            Event::Pressed | Event::Released => {}
+            Event::Pressed | Event::Released | Event::StopGuiding => {}
         }
     }
 }

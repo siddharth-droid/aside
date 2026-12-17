@@ -10,7 +10,7 @@ A small frosted-glass pebble with a warm light inside and two dark eyes. It live
 
 ## Body
 
-- **Shape:** a sphere, with the dock side (the right side) slightly flattened like a pebble, so it can sit flush against the screen edge. The flattening starts at 80% of the radius and squashes what lies beyond it to about half its depth.
+- **Shape:** a full round sphere everywhere (docked, open beside the panel, and centered in Welcome and Settings).
 - **Glass:** a soft frosted pearl. Warm grey and translucent, never crisp. It can't refract the desktop (a transparent window can't see those pixels), so it reads as glass through:
   - a frost veil over the light inside, so colours read pastel rather than candy (Paper only; Ink lets the light through brighter);
   - a soft, slightly darker glass band toward the silhouette, partly see-through (real alpha), with a faint lighter refraction ring just inside it and a pearl tint;

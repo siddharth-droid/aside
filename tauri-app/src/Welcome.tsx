@@ -1,8 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AsideOrb } from "@/components/mascot";
-import { PROVIDERS, ProviderKeyRow, providerMeta, useTrigger, type AiConfig, type ProviderId } from "@/components/settings/sections";
-import { Button } from "@/components/settings/ui";
+import {
+  ProviderKeyRow,
+  providerMeta,
+  useTrigger,
+  visibleProviders,
+  type AiConfig,
+  type LocalAiStatus,
+  type ProviderId,
+} from "@/components/settings/sections";
+import { Button, ErrorText, Row } from "@/components/settings/ui";
 
 const STEPS = ["Start", "Connect", "Try it"] as const;
 const SAMPLE = "Le savoir est la seule richesse qu'on ne peut pas nous voler.";
@@ -10,8 +18,9 @@ const SAMPLE = "Le savoir est la seule richesse qu'on ne peut pas nous voler.";
 /** Minimal 3-step first run: introduce Aside, connect any model/key, try one selection. */
 export default function Welcome() {
   const [step, setStep] = useState(0);
-  const [provider, setProvider] = useState<ProviderId>("openai");
+  const [provider, setProvider] = useState<ProviderId>("openrouter");
   const [hasKey, setHasKey] = useState(false);
+  const [localAi, setLocalAi] = useState<LocalAiStatus | null>(null);
   const trigger = useTrigger();
   const last = step === STEPS.length - 1;
   const meta = providerMeta(provider);
@@ -19,12 +28,30 @@ export default function Welcome() {
   const finish = () => invoke("finish_welcome");
   const mood = step === 0 ? "happy" : step === 2 ? "curious" : "idle";
 
-  async function selectProvider(id: Exclude<ProviderId, "auto">) {
+  useEffect(() => {
+    invoke<LocalAiStatus>("detect_local_ai").then((detected) => {
+      setLocalAi(detected);
+      if (detected.ollama_running && detected.ollama_models.length > 0) {
+        selectProvider("ollama", detected.ollama_models[0]);
+      } else if (detected.lmstudio_running && detected.lmstudio_models.length > 0) {
+        selectProvider("lmstudio", detected.lmstudio_models[0]);
+      }
+    }, () => {});
+  }, []);
+
+  async function selectProvider(id: Exclude<ProviderId, "auto">, explicitModel?: string) {
     setProvider(id);
     const chosen = providerMeta(id);
+    const model =
+      explicitModel ??
+      (id === "ollama"
+        ? (localAi?.ollama_models[0] ?? "")
+        : id === "lmstudio"
+          ? (localAi?.lmstudio_models[0] ?? "")
+          : "");
     const config: AiConfig = {
       provider: id,
-      model: "",
+      model,
       base_url: chosen.defaultUrl ?? "",
       separate_vision: false,
     };
@@ -50,27 +77,45 @@ export default function Welcome() {
       {step === 1 && (
         <section>
           <h1>Connect your model</h1>
-          <p className="welcome-lede">Use any key you already have, or pick Ollama to stay completely local.</p>
+          <p className="welcome-lede">Sign in with OpenRouter in one click, paste a key, or run locally.</p>
           <div className="set-card">
             <div role="radiogroup" aria-label="AI provider" className="provider-bar">
-              {PROVIDERS.slice(0, 7).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={provider === p.id}
-                  className="provider-btn"
-                  onClick={() => selectProvider(p.id)}
-                >
-                  {p.label}
-                </button>
-              ))}
+              {visibleProviders(localAi, provider)
+                .filter((p) => p.id !== "custom")
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={provider === p.id}
+                    className="provider-btn"
+                    onClick={() => selectProvider(p.id)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
             </div>
             {meta.local ? (
               <div className="set-row">
                 <div className="min-w-0 flex-1">
-                  <div className="set-label">Ollama (localhost:11434)</div>
-                  <div className="set-detail">No key required · runs on this computer</div>
+                  <div className="set-label">
+                    {meta.cli
+                      ? `${meta.label} (installed on this PC)`
+                      : meta.id === "lmstudio"
+                        ? "LM Studio (localhost:1234)"
+                        : "Ollama (localhost:11434)"}
+                  </div>
+                  <div className="set-detail">
+                    {meta.cli
+                      ? "Uses your existing CLI login in read-only mode"
+                      : meta.id === "lmstudio"
+                        ? localAi?.lmstudio_running
+                          ? `Detected · ${localAi.lmstudio_models[0] ?? "ready"}`
+                          : "No key required · start LM Studio's local server to ask"
+                        : localAi?.ollama_running
+                          ? `Detected · ${localAi.ollama_models[0] ?? "ready"}`
+                          : "No key required · runs on this computer"}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -91,11 +136,55 @@ export default function Welcome() {
 
       {step === 2 && (
         <section>
-          <h1>Try it once</h1>
+          <h1>Try Aside</h1>
           <p className="welcome-lede">
-            Select the line below, press <kbd className="set-kbd">{trigger.label || "Alt + Mouse 5"}</kbd>, and hit <kbd className="set-kbd">Enter</kbd>.
+            Pick a shortcut you can reach fast, then try Aside on text or your screen.
           </p>
-          <p className="welcome-sample">{SAMPLE}</p>
+          <div className="set-card">
+            <Row
+              label="Shortcut"
+              detail={
+                trigger.recording
+                  ? "Press any key combo or mouse button (Esc cancels)"
+                  : "Summons Aside from any app"
+              }
+            >
+              <kbd className="set-kbd" data-recording={trigger.recording || undefined}>
+                {trigger.recording ? "Listening…" : trigger.label || "Alt + Mouse 5"}
+              </kbd>
+              <Button onClick={trigger.change} disabled={trigger.recording}>
+                Change
+              </Button>
+            </Row>
+
+            <Row
+              label="Try on text"
+              detail="Select the line and press your shortcut, or open it directly to test Explain, Translate, Rewrite, and Enter."
+              stack
+            >
+              <div className="welcome-try-sample">
+                <p className="welcome-sample-text">{SAMPLE}</p>
+                <Button onClick={() => invoke("summon_with_text", { text: SAMPLE }).catch(() => {})}>
+                  Try it
+                </Button>
+              </div>
+            </Row>
+
+            <Row
+              label="Try on screen"
+              detail="Drag the orb or capture an area for screenshot Q&A and Show me."
+            >
+              <Button onClick={() => invoke("start_capture").catch(() => {})}>
+                Capture screen
+              </Button>
+            </Row>
+
+            <Row
+              label="Voice and files"
+              detail="Use the mic button to speak, or drop a PDF, image, or code file onto the orb."
+            />
+          </div>
+          <ErrorText>{trigger.error}</ErrorText>
         </section>
       )}
 
@@ -116,7 +205,7 @@ export default function Welcome() {
               Skip
             </Button>
           )}
-          <Button primary onClick={() => (last ? finish() : setStep(step + 1))} autoFocus>
+          <Button primary onClick={() => (last ? finish() : setStep(step + 1))} autoFocus={!last}>
             {last ? "Done" : "Continue"}
           </Button>
         </div>

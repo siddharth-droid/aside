@@ -2,7 +2,10 @@ mod ai;
 mod capture;
 mod credentials;
 mod diag;
+mod files;
+mod mcp;
 mod memory;
+mod piper;
 mod points;
 mod popup;
 mod selection;
@@ -88,6 +91,14 @@ fn summon_command(app: AppHandle) {
     summon_with_selection(&app);
 }
 
+/// Summons Aside directly with pre-loaded text context (used by Welcome's interactive try-it button).
+#[tauri::command]
+fn summon_with_text(app: AppHandle, text: String) -> Result<(), String> {
+    let trimmed = text.trim();
+    let selection = if trimmed.is_empty() { None } else { Some(trimmed.to_string()) };
+    summon(&app, selection).map_err(|err| err.to_string())
+}
+
 /// Pastes an answer over the user's selection in the app they came from, and closes the panel.
 #[tauri::command]
 fn replace_selection(app: AppHandle, text: String) {
@@ -106,12 +117,25 @@ fn open_welcome(app: &AppHandle) -> tauri::Result<()> {
         window.unminimize()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(app, WELCOME_LABEL, WebviewUrl::default())
+    let window = WebviewWindowBuilder::new(app, WELCOME_LABEL, WebviewUrl::default())
         .title("Welcome to Aside")
-        .inner_size(520.0, 600.0)
+        .inner_size(520.0, 640.0)
         .resizable(false)
         .center()
         .build()?;
+    #[cfg(windows)]
+    {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let WindowEvent::Destroyed = event {
+                if let Some(listener) = handle.try_state::<Mutex<trigger::Listener>>() {
+                    listener.lock().unwrap().cancel_recording();
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = window;
     Ok(())
 }
 
@@ -172,15 +196,24 @@ pub fn run() {
         .manage(capture::CaptureState::new())
         .invoke_handler(tauri::generate_handler![
             ai::ask,
+            ai::clear_pending_image,
             ai::new_chat,
             open_settings_window,
             summon_command,
+            summon_with_text,
             replace_selection,
             finish_welcome,
             voice::get_voice_status,
             voice::prepare_voice,
+            voice::start_listening,
+            voice::stop_listening,
+            voice::cancel_listening,
             speech::speak_answer,
             speech::stop_speaking,
+            piper::get_local_tts_status,
+            piper::prepare_local_tts,
+            settings::get_voice_config,
+            settings::set_voice_config,
             settings::get_read_aloud,
             settings::set_read_aloud,
             diag::log_frontend,
@@ -195,12 +228,27 @@ pub fn run() {
             capture::start_capture,
             capture::cancel_capture,
             capture::finish_capture,
+            files::attach_dropped_file,
+            settings::get_quick_actions,
+            settings::set_quick_actions,
             points::hide_points,
+            points::finish_points,
+            ai::advance_guide,
+            ai::stop_guide,
+            ai::setup::detect_local_ai,
+            ai::setup::sign_in_openrouter,
+            mcp::get_mcp_servers,
+            mcp::save_mcp_server,
+            mcp::remove_mcp_server,
+            mcp::test_mcp_server,
+            mcp::respond_mcp_approval,
             memory::get_memory,
             memory::set_memory_enabled,
             memory::update_memory_entry,
             memory::delete_memory_entry,
             memory::clear_memory,
+            memory::open_memory_file,
+            memory::export_memory_markdown,
             settings::get_vision_settings,
             settings::set_vision_settings,
             credentials::get_vision_key_status,
@@ -237,6 +285,7 @@ pub fn run() {
             let current_trigger = settings.trigger.clone();
             app.manage(settings);
             app.manage(memory::MemoryState::load(app.handle()));
+            app.manage(mcp::McpState::load(app.handle()));
 
             // Aside's home: always shown, docked to the right edge, never taking focus until summoned.
             let popup = WebviewWindowBuilder::new(app, POPUP_LABEL, WebviewUrl::default())
@@ -257,9 +306,12 @@ pub fn run() {
             }
             popup.set_ignore_cursor_events(true)?;
             popup.show()?;
-            app.state::<Arc<popup::HitTest>>().start(&popup);
-            capture::create_window(app.handle())?;
-            points::create_window(app.handle())?;
+            let hit_test_init = app.state::<Arc<popup::HitTest>>();
+            hit_test_init.start(&popup);
+            let capture_win = capture::create_window(app.handle())?;
+            hit_test_init.ignore_window(&capture_win);
+            let pointer_win = points::create_window(app.handle())?;
+            hit_test_init.ignore_window(&pointer_win);
             updates::start(app.handle());
             if !app.state::<settings::SettingsState>().onboarded() {
                 open_welcome(app.handle())?;
@@ -267,12 +319,33 @@ pub fn run() {
 
             let popup_handle = popup.clone();
             let hit_test = Arc::clone(&app.state::<Arc<popup::HitTest>>());
-            popup.on_window_event(move |event| {
-                if let WindowEvent::Focused(false) = event {
-                    if hit_test.open.load(Ordering::SeqCst) {
+            popup.on_window_event(move |event| match event {
+                WindowEvent::Focused(false) => {
+                    // Keep the panel open while Show me halos or follow-along guidance are active,
+                    // since the user has to click inside their target app.
+                    if hit_test.open.load(Ordering::SeqCst) && !points::is_active() {
                         let _ = popup_handle.emit("popup-hide-request", ());
                     }
                 }
+                WindowEvent::DragDrop(tauri::DragDropEvent::Enter { .. }) => {
+                    hit_test.file_drag.store(true, Ordering::SeqCst);
+                    let _ = popup_handle.emit("file-drag", files::DragHoverPayload { over: true });
+                }
+                WindowEvent::DragDrop(tauri::DragDropEvent::Leave) => {
+                    hit_test.file_drag.store(false, Ordering::SeqCst);
+                    let _ = popup_handle.emit("file-drag", files::DragHoverPayload { over: false });
+                }
+                WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    hit_test.file_drag.store(false, Ordering::SeqCst);
+                    let _ = popup_handle.emit("file-drag", files::DragHoverPayload { over: false });
+                    files::handle_dropped_paths(popup_handle.app_handle(), paths.clone());
+                }
+                WindowEvent::ScaleFactorChanged { .. } => {
+                    if let Ok(Some(monitor)) = popup_handle.current_monitor() {
+                        let _ = popup::place_strip(&popup_handle, &monitor);
+                    }
+                }
+                _ => {}
             });
 
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
@@ -307,8 +380,8 @@ pub fn run() {
                         trigger::Event::Pressed => {
                             let opening = !main_handle.state::<Arc<popup::HitTest>>().open.load(Ordering::SeqCst);
                             let _ = toggle(&main_handle);
-                            // Push to talk: a tap opens Aside; holding the shortcut past a moment listens.
-                            if opening {
+                            // Push to talk: when enabled in Settings -> Voice, holding the shortcut listens.
+                            if opening && main_handle.state::<settings::SettingsState>().voice_config().hold_to_talk {
                                 let voice = main_handle.state::<voice::VoiceState>();
                                 voice.held.store(true, Ordering::SeqCst);
                                 let press = voice.press.fetch_add(1, Ordering::SeqCst) + 1;
@@ -326,6 +399,9 @@ pub fn run() {
                             main_handle.state::<voice::VoiceState>().held.store(false, Ordering::SeqCst);
                             voice::finish(&main_handle);
                         }
+                        trigger::Event::StopGuiding => {
+                            ai::stop_guide_now(&main_handle);
+                        }
                         other => settings::handle_recording_event(&main_handle, other),
                     });
                 })?;
@@ -338,6 +414,8 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_app, event| {
             if let RunEvent::Exit = event {
+                piper::shutdown();
+                mcp::shutdown(_app);
                 #[cfg(windows)]
                 if let Some(listener) = _app.try_state::<Mutex<trigger::Listener>>() {
                     listener.lock().unwrap().stop();

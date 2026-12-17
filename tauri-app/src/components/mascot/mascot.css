@@ -49,8 +49,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  /* The dock side (right) is flattened like a pebble. */
-  border-radius: 50% 42% 42% 50% / 50% 47% 47% 50%;
+  border-radius: 50%;
   background: var(--glass);
   backdrop-filter: blur(12px) saturate(1.2);
 }

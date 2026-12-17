@@ -12,7 +12,8 @@ pub const DEFAULT_BASE_URL: &str = "https://dashscope-intl.aliyuncs.com/compatib
 pub const DEFAULT_MODEL: &str = "qwen3-vl-plus";
 
 pub(super) const PROMPT_VISION: &str = "\n- The user may share a capture of part of their screen. Answer about what it shows; read any text in it carefully. Don't describe the image unless asked.\n\
-- When the user asks where something is or how to do something in the capture, show them: right after each step, add a hidden tag marking the thing to look at or click, like [point: x1 y1 x2 y2 | Export button]. The four numbers are that element's bounding box on a 0-1000 scale relative to the capture's width and height (x1 y1 top-left, x2 y2 bottom-right). The label names it in 1 to 3 words. One tag per step, in order, at most 5. Only mark things actually visible in the capture; if it isn't visible, say where it probably is instead of guessing a box.";
+- When the user asks where something is or how to do something in the capture, show them: right after each visible step, add a hidden tag marking the thing to look at or click, like [point: x1 y1 x2 y2 | Export button]. The four numbers are that element's bounding box on a 0-1000 scale relative to the capture's width and height (x1 y1 top-left, x2 y2 bottom-right). The label names it in 1 to 3 words. One tag per step, in order, at most 5. Only mark things actually visible in the capture; never guess a box for something hidden.\n\
+- Multi-step follow-along: if clicking the last visible step will open a menu, dialog, tab or new view where more steps remain before the user's goal is finished, write ONLY the step(s) visible right now and end your reply with [guide: next]. Aside will re-capture that same region after the user clicks and ask you for the next step. Once all remaining steps are visible right now (or the goal is already complete on screen), end your reply with [guide: done].";
 
 pub struct Vision {
     client: reqwest::Client,

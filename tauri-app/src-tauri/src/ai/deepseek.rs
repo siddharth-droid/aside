@@ -1,14 +1,15 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tauri::AppHandle;
 
 use super::sse::{SseReader, error_message};
-use super::{BoxFuture, Message, Provider, Role, env_key, local_date, tavily};
+use super::tools::{MAX_TOOL_ROUNDS, ToolRunner};
+use super::{BoxFuture, Message, Provider, Role, local_date};
 
 const MODEL: &str = "deepseek-flash";
 const ENDPOINT: &str = "https://api.deepseek.com/chat/completions";
 const REASONING_EFFORT: &str = "low";
-const MAX_SEARCHES: usize = 2;
 const HOLD_CHARS: usize = 120;
 
 const PROMPT_HEAD: &str = "You are Aside, a quick-answer assistant on the user's desktop. Today is {date}.\n\
@@ -22,6 +23,7 @@ const PROMPT_BODY: &str = "\n- If a name or term is ambiguous, answer for the mo
 const PROMPT_NOTHING_FOUND: &str = "\n- If search finds nothing reliable, say so in one sentence.";
 
 pub struct DeepSeek {
+    app: AppHandle,
     client: reqwest::Client,
     api_key: String,
     on_status: Box<dyn Fn(&str) + Send + Sync>,
@@ -47,6 +49,7 @@ enum Turn {
 
 impl DeepSeek {
     pub fn new(
+        app: AppHandle,
         api_key: String,
         on_status: Box<dyn Fn(&str) + Send + Sync>,
         on_clear: Box<dyn Fn() + Send + Sync>,
@@ -56,6 +59,7 @@ impl DeepSeek {
             .build()
             .unwrap_or_default();
         Self {
+            app,
             client,
             api_key,
             on_status,
@@ -69,9 +73,10 @@ impl DeepSeek {
         extra_system: &str,
         on_chunk: &mut (dyn FnMut(&str) + Send),
     ) -> Result<String, String> {
-        let tavily_key =
-            crate::credentials::read_tavily_key().or_else(|| env_key("TAVILY_API_KEY"));
-        let system = system_prompt(&local_date(), tavily_key.is_some()) + extra_system;
+        let runner = ToolRunner::prepare(self.app.clone(), true).await;
+        let system = system_prompt(&local_date(), runner.has_web_search())
+            + &runner.prompt_hint()
+            + extra_system;
 
         let mut messages = vec![json!({ "role": "system", "content": system })];
         messages.extend(history.iter().map(|message| {
@@ -82,10 +87,15 @@ impl DeepSeek {
             json!({ "role": role, "content": message.text })
         }));
 
-        let mut searches = 0;
+        let tools_json = runner.openai_tools();
+        let mut rounds = 0;
         loop {
-            let offer_tools = tavily_key.is_some() && searches < MAX_SEARCHES;
-            match self.complete(&messages, offer_tools, on_chunk).await? {
+            let offered = if runner.has_any() && rounds < MAX_TOOL_ROUNDS {
+                tools_json.as_slice()
+            } else {
+                &[]
+            };
+            match self.complete(&messages, offered, on_chunk).await? {
                 Turn::Answer(reply) if reply.is_empty() => {
                     return Err("DeepSeek returned an empty reply.".into());
                 }
@@ -96,9 +106,9 @@ impl DeepSeek {
                     calls,
                     streamed,
                 } => {
-                    let Some(tavily_key) = tavily_key.as_deref() else {
+                    if !runner.has_any() {
                         return Err("DeepSeek asked for a tool that was not offered.".into());
-                    };
+                    }
                     if streamed {
                         (self.on_clear)();
                     }
@@ -120,11 +130,13 @@ impl DeepSeek {
                     }));
 
                     for call in &calls {
-                        let result = if searches >= MAX_SEARCHES {
-                            "Search limit reached. Answer with what you have.".to_string()
+                        let result = if rounds >= MAX_TOOL_ROUNDS {
+                            "Tool limit reached. Answer with what you have.".to_string()
                         } else {
-                            searches += 1;
-                            self.run_search(tavily_key, call).await
+                            rounds += 1;
+                            runner
+                                .execute(&self.client, &call.name, &call.arguments, &*self.on_status)
+                                .await
                         };
                         messages.push(
                             json!({ "role": "tool", "tool_call_id": call.id, "content": result }),
@@ -135,31 +147,13 @@ impl DeepSeek {
         }
     }
 
-    async fn run_search(&self, tavily_key: &str, call: &ToolCall) -> String {
-        if call.name != "web_search" {
-            return format!("Unknown tool: {}", call.name);
-        }
-        let query = serde_json::from_str::<Value>(&call.arguments)
-            .ok()
-            .and_then(|args| args["query"].as_str().map(str::to_owned))
-            .filter(|query| !query.trim().is_empty());
-        let Some(query) = query else {
-            return "Search failed: the tool call had no query.".into();
-        };
-
-        (self.on_status)(&format!("Searching for \"{query}\""));
-        match tavily::search(&self.client, tavily_key, &query).await {
-            Ok(results) => serde_json::to_string(&results).unwrap_or_default(),
-            Err(err) => format!("Search failed: {err}"),
-        }
-    }
-
     async fn complete(
         &self,
         messages: &[Value],
-        offer_tools: bool,
+        tools: &[Value],
         on_chunk: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Turn, String> {
+        let offer_tools = !tools.is_empty();
         let mut body = json!({
             "model": MODEL,
             "messages": messages,
@@ -168,20 +162,7 @@ impl DeepSeek {
             "stream": true,
         });
         if offer_tools {
-            body["tools"] = json!([{
-                "type": "function",
-                "function": {
-                    "name": "web_search",
-                    "description": "Search the web for current information.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": { "type": "string", "description": "The search query." }
-                        },
-                        "required": ["query"],
-                    },
-                },
-            }]);
+            body["tools"] = Value::Array(tools.to_vec());
         }
 
         let response = self
@@ -303,7 +284,7 @@ impl DeepSeek {
             json!({ "role": "system", "content": system }),
             json!({ "role": "user", "content": user }),
         ];
-        match self.complete(&messages, false, &mut |_| {}).await? {
+        match self.complete(&messages, &[], &mut |_| {}).await? {
             Turn::Answer(reply) if !reply.is_empty() => Ok(reply),
             _ => Err("DeepSeek returned an empty reply.".into()),
         }

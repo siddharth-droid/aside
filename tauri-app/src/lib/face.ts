@@ -5,6 +5,7 @@ export type Expression =
   | Mood
   | "waking"
   | "attentive"
+  | "listening"
   | "thinking"
   | "searching"
   | "pleased"
@@ -24,6 +25,7 @@ export const ORB_MOOD = {
   waking: "idle",
   attentive: "idle",
   sleepy: "idle",
+  listening: "curious",
   thinking: "thinking",
   searching: "thinking",
   happy: "happy",

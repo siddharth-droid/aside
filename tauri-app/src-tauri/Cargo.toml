@@ -26,6 +26,8 @@ reqwest = "0.13"
 dotenvy = "0.15"
 png = "0.17"
 base64 = "0.22"
+flate2 = "1"
+regex = "1"
 tauri-plugin-updater = "2"
 cpal = "0.18.2"
 whisper-rs = "0.16.0"
@@ -35,6 +37,7 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Speech",
     "Win32_System_Com",
     "Win32_Security_Credentials",

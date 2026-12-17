@@ -26,6 +26,8 @@ pub enum Event {
     Pressed,
     /// The trigger was let go (push-to-talk ends).
     Released,
+    /// Esc was pressed while Show me was active on screen.
+    StopGuiding,
     Recorded(Trigger),
     Rejected(Rejection),
     Cancelled,
@@ -37,11 +39,13 @@ const WM_REJECTED: u32 = WM_APP + 3;
 const WM_CANCELLED: u32 = WM_APP + 4;
 const WM_MASK: u32 = WM_APP + 5;
 const WM_RELEASED: u32 = WM_APP + 6;
+const WM_STOP_GUIDING: u32 = WM_APP + 7;
 
 const MASK_VK: u16 = 0xE8;
 const LLMHF_INJECTED: u32 = 0x1;
 
 static RECORDING: AtomicBool = AtomicBool::new(false);
+static SWALLOW_ESC_UP: AtomicBool = AtomicBool::new(false);
 static HELD_KEY: AtomicU32 = AtomicU32::new(0);
 static HELD_BUTTONS: AtomicU8 = AtomicU8::new(0);
 
@@ -108,6 +112,7 @@ pub fn start(
             match msg.message {
                 WM_PRESSED => on_event(Event::Pressed),
                 WM_RELEASED => on_event(Event::Released),
+                WM_STOP_GUIDING => on_event(Event::StopGuiding),
                 WM_RECORDED => on_event(Event::Recorded(unpack(msg.lParam.0 as u32))),
                 WM_REJECTED => on_event(Event::Rejected(if msg.wParam.0 == 1 {
                     Rejection::ClickNotAllowed
@@ -209,6 +214,9 @@ fn handle_key(message: u32, vk: u16) -> bool {
     }
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN => {
+            if vk == VK_ESCAPE.0 && SWALLOW_ESC_UP.load(Ordering::SeqCst) {
+                return true;
+            }
             if HELD_KEY.load(Ordering::SeqCst) == vk as u32 {
                 return true;
             }
@@ -219,10 +227,16 @@ fn handle_key(message: u32, vk: u16) -> bool {
             if RECORDING.load(Ordering::SeqCst) {
                 if vk == VK_ESCAPE.0 && !trigger.modifiers.any() {
                     RECORDING.store(false, Ordering::SeqCst);
+                    SWALLOW_ESC_UP.store(true, Ordering::SeqCst);
                     post(WM_CANCELLED, 0, 0);
+                    return true;
                 } else {
                     record(trigger);
                 }
+            } else if vk == VK_ESCAPE.0 && !trigger.modifiers.any() && crate::points::is_active() {
+                SWALLOW_ESC_UP.store(true, Ordering::SeqCst);
+                post(WM_STOP_GUIDING, 0, 0);
+                return true;
             } else if is_current(&trigger) {
                 fire(&trigger);
             } else {
@@ -232,6 +246,9 @@ fn handle_key(message: u32, vk: u16) -> bool {
             true
         }
         WM_KEYUP | WM_SYSKEYUP => {
+            if vk == VK_ESCAPE.0 && SWALLOW_ESC_UP.swap(false, Ordering::SeqCst) {
+                return true;
+            }
             let held = HELD_KEY
                 .compare_exchange(vk as u32, 0, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok();

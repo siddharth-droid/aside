@@ -4,15 +4,17 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tauri::AppHandle;
 
 use super::sse::{SseReader, error_message};
+use super::tools::{MAX_TOOL_ROUNDS, ToolRunner};
 use super::vision::PROMPT_VISION;
-use super::{BoxFuture, Message, Provider, Role, deepseek, env_key, local_date, tavily};
+use super::{BoxFuture, Message, Provider, Role, deepseek, local_date};
 
-const MAX_SEARCHES: usize = 2;
 const HOLD_CHARS: usize = 120;
 
 pub struct OpenAiCompat {
+    app: AppHandle,
     client: reqwest::Client,
     label: String,
     base_url: String,
@@ -40,6 +42,7 @@ enum Turn {
 
 impl OpenAiCompat {
     pub fn new(
+        app: AppHandle,
         label: impl Into<String>,
         base_url: String,
         model: String,
@@ -52,6 +55,7 @@ impl OpenAiCompat {
             .build()
             .unwrap_or_default();
         Self {
+            app,
             client,
             label: label.into(),
             base_url,
@@ -69,16 +73,13 @@ impl OpenAiCompat {
         on_chunk: &mut (dyn FnMut(&str) + Send),
     ) -> Result<String, String> {
         let has_image = history.iter().any(|m| m.image.is_some());
-        let tavily_key = if has_image {
-            None
-        } else {
-            crate::credentials::read_tavily_key().or_else(|| env_key("TAVILY_API_KEY"))
-        };
+        let runner = ToolRunner::prepare(self.app.clone(), !has_image).await;
 
-        let mut system = deepseek::system_prompt(&local_date(), tavily_key.is_some());
+        let mut system = deepseek::system_prompt(&local_date(), runner.has_web_search());
         if has_image {
             system.push_str(PROMPT_VISION);
         }
+        system.push_str(&runner.prompt_hint());
         system.push_str(extra_system);
 
         let mut messages = vec![json!({ "role": "system", "content": system })];
@@ -94,18 +95,23 @@ impl OpenAiCompat {
             (Role::Assistant, _) => json!({ "role": "assistant", "content": message.text }),
         }));
 
-        let mut searches = 0;
+        let tools_json = runner.openai_tools();
+        let mut rounds = 0;
         loop {
-            let offer_tools = tavily_key.is_some() && searches < MAX_SEARCHES;
-            match self.complete_stream(&messages, offer_tools, on_chunk).await? {
+            let offered = if runner.has_any() && rounds < MAX_TOOL_ROUNDS {
+                tools_json.as_slice()
+            } else {
+                &[]
+            };
+            match self.complete_stream(&messages, offered, on_chunk).await? {
                 Turn::Answer(reply) if reply.is_empty() => {
                     return Err(format!("{} returned an empty reply.", self.label));
                 }
                 Turn::Answer(reply) => return Ok(reply),
                 Turn::ToolCalls { content, calls, streamed } => {
-                    let Some(tavily_key) = tavily_key.as_deref() else {
+                    if !runner.has_any() {
                         return Err(format!("{} asked for a tool that was not offered.", self.label));
-                    };
+                    }
                     if streamed {
                         (self.on_clear)();
                     }
@@ -126,11 +132,13 @@ impl OpenAiCompat {
                     }));
 
                     for call in &calls {
-                        let result = if searches >= MAX_SEARCHES {
-                            "Search limit reached. Answer with what you have.".to_string()
+                        let result = if rounds >= MAX_TOOL_ROUNDS {
+                            "Tool limit reached. Answer with what you have.".to_string()
                         } else {
-                            searches += 1;
-                            self.run_search(tavily_key, call).await
+                            rounds += 1;
+                            runner
+                                .execute(&self.client, &call.name, &call.arguments, &*self.on_status)
+                                .await
                         };
                         messages.push(json!({
                             "role": "tool",
@@ -143,51 +151,20 @@ impl OpenAiCompat {
         }
     }
 
-    async fn run_search(&self, tavily_key: &str, call: &ToolCall) -> String {
-        if call.name != "web_search" {
-            return format!("Unknown tool: {}", call.name);
-        }
-        let query = serde_json::from_str::<Value>(&call.arguments)
-            .ok()
-            .and_then(|args| args["query"].as_str().map(str::to_owned))
-            .filter(|q| !q.trim().is_empty());
-        let Some(query) = query else {
-            return "Search failed: the tool call had no query.".into();
-        };
-
-        (self.on_status)(&format!("Searching for \"{query}\""));
-        match tavily::search(&self.client, tavily_key, &query).await {
-            Ok(results) => serde_json::to_string(&results).unwrap_or_default(),
-            Err(err) => format!("Search failed: {err}"),
-        }
-    }
-
     async fn complete_stream(
         &self,
         messages: &[Value],
-        offer_tools: bool,
+        tools: &[Value],
         on_chunk: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Turn, String> {
+        let offer_tools = !tools.is_empty();
         let mut body = json!({
             "model": self.model,
             "messages": messages,
             "stream": true,
         });
         if offer_tools {
-            body["tools"] = json!([{
-                "type": "function",
-                "function": {
-                    "name": "web_search",
-                    "description": "Search the web for current information.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": { "type": "string", "description": "The search query." }
-                        },
-                        "required": ["query"],
-                    },
-                },
-            }]);
+            body["tools"] = Value::Array(tools.to_vec());
         }
 
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
@@ -272,7 +249,7 @@ impl OpenAiCompat {
             json!({ "role": "system", "content": system }),
             json!({ "role": "user", "content": user }),
         ];
-        match self.complete_stream(&messages, false, &mut |_| {}).await? {
+        match self.complete_stream(&messages, &[], &mut |_| {}).await? {
             Turn::Answer(reply) if !reply.is_empty() => Ok(reply),
             _ => Err(format!("{} returned an empty reply.", self.label)),
         }

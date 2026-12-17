@@ -66,9 +66,6 @@ export const MOTION = {
   floatGapPx: 24,
 };
 
-/** Fraction of the radius where the dock side starts to flatten, and how much depth past it survives. */
-export const FLATTEN = { from: 0.8, keep: 0.45 };
-
 export function prefersReducedMotion() {
   return typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

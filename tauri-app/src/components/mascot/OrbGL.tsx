@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { FLATTEN, LOOK, MOOD, MOTION, type Look, type Mood, type Point } from "./tokens";
+import { LOOK, MOOD, MOTION, type Look, type Mood, type Point } from "./tokens";
 import { Tween, easeInOut, easeOut } from "./tween";
 
 export type OrbGLProps = {
@@ -17,16 +17,9 @@ export type OrbGLProps = {
 /** The canvas is this much larger than the orb, to leave room for the tilt, breathing, glow and shadow. */
 export const GL_CANVAS_SCALE = 1.5;
 
-/** A unit sphere with the dock side (+x) pressed flat like a pebble. */
-function pebble(w = 128, h = 96) {
-  const g = new THREE.SphereGeometry(1, w, h);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i);
-    if (x > FLATTEN.from) p.setX(i, FLATTEN.from + (x - FLATTEN.from) * FLATTEN.keep);
-  }
-  g.computeVertexNormals();
-  return g;
+/** A full unit sphere. */
+function orbSphere(w = 128, h = 96) {
+  return new THREE.SphereGeometry(1, w, h);
 }
 
 function hexRgb(hex: string): [number, number, number] {
@@ -258,7 +251,7 @@ function Orb({ mood, look, gaze, reduced }: OrbGLProps) {
   const eyeMat = useRef<THREE.ShaderMaterial>(null!);
   const haloMat = useRef<THREE.ShaderMaterial>(null!);
   const shadowMat = useRef<THREE.ShaderMaterial>(null!);
-  const geo = useMemo(() => pebble(), []);
+  const geo = useMemo(() => orbSphere(), []);
   const L = LOOK[look];
 
   const bodyU = useMemo(

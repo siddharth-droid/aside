@@ -1,9 +1,9 @@
-//! Voice (PRODUCT.md v4): push to talk. Tap the shortcut and Aside opens as always; hold it and Aside
-//! listens until you let go, then asks what you said (with any selection or capture, as usual).
+//! Voice (PRODUCT.md v4): hybrid speech-to-text for push-to-talk and the panel's mic button.
 //!
-//! Speech becomes text on this computer, with Whisper (whisper.cpp, the multilingual base model,
-//! quantized to about 57 MB and downloaded on first use). Audio is only recorded while the shortcut
-//! is held and is never kept.
+//! By default, speech becomes text locally with Whisper (whisper.cpp, multilingual base model,
+//! quantized to about 57 MB and downloaded on first use). Users can also switch to OpenAI, Groq,
+//! or ElevenLabs in Settings -> Voice using their own API keys in Windows Credential Manager.
+//! Audio is only recorded while listening and is never kept.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -17,9 +17,17 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use crate::popup::POPUP_LABEL;
+use crate::settings::{SettingsState, SttProvider};
 
 const MODEL_FILE: &str = "ggml-base-q5_1.bin";
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin";
+const OPENAI_STT_URL: &str = "https://api.openai.com/v1/audio/transcriptions";
+const OPENAI_STT_MODEL: &str = "gpt-4o-mini-transcribe";
+const GROQ_STT_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
+const GROQ_STT_MODEL: &str = "whisper-large-v3-turbo";
+const ELEVENLABS_STT_URL: &str = "https://api.elevenlabs.io/v1/speech-to-text";
+const ELEVENLABS_STT_MODEL: &str = "scribe_v1";
+
 /// A hold shorter than this is a tap: it just opens Aside.
 pub const HOLD_TO_TALK: Duration = Duration::from_millis(400);
 const MAX_RECORDING: Duration = Duration::from_secs(60);
@@ -60,11 +68,11 @@ struct MessagePayload {
     message: String,
 }
 
+const VOICE_STATE: &str = "voice-state";
+
 fn emit_state(app: &AppHandle, state: &'static str, progress: Option<f32>) {
     let _ = app.emit(VOICE_STATE, StatePayload { state, progress });
 }
-
-const VOICE_STATE: &str = "voice-state";
 
 fn emit_error(app: &AppHandle, message: impl Into<String>) {
     let message = message.into();
@@ -73,13 +81,22 @@ fn emit_error(app: &AppHandle, message: impl Into<String>) {
     let _ = app.emit_to(POPUP_LABEL, "voice-error", MessagePayload { message });
 }
 
-/// Starts listening (the shortcut has been held past `HOLD_TO_TALK`).
+fn key_for(provider: &str, env_var: &str) -> Option<String> {
+    crate::credentials::read_provider_key(provider).or_else(|| crate::ai::env_key(env_var))
+}
+
+fn pick_model(configured: &str, fallback: &str) -> String {
+    let trimmed = configured.trim();
+    if trimmed.is_empty() { fallback.to_string() } else { trimmed.to_string() }
+}
+
+/// Starts listening (from hold-to-talk or the panel's mic button).
 pub fn start(app: &AppHandle) {
     let state = app.state::<VoiceState>();
     if state.busy.load(Ordering::SeqCst) || state.stop.lock().unwrap().is_some() {
         return;
     }
-    crate::speech::stop();
+    crate::speech::stop_all(app);
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (result_tx, result_rx) = mpsc::channel::<Recorded>();
     *state.stop.lock().unwrap() = Some(stop_tx);
@@ -88,8 +105,30 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let recorded = record(&app, stop_rx);
+        if let Err(ref message) = recorded {
+            // If setup failed before stop was called, surface the error right away.
+            let state = app.state::<VoiceState>();
+            let was_active = state.stop.lock().unwrap().take().is_some();
+            if was_active {
+                *state.result.lock().unwrap() = None;
+                emit_error(&app, message.clone());
+                return;
+            }
+        }
         let _ = result_tx.send(recorded);
     });
+}
+
+/// Cancels an active recording without transcribing.
+pub fn cancel(app: &AppHandle) {
+    let state = app.state::<VoiceState>();
+    state.held.store(false, Ordering::SeqCst);
+    let stop = state.stop.lock().unwrap().take();
+    *state.result.lock().unwrap() = None;
+    if let Some(stop) = stop {
+        let _ = stop.send(());
+        emit_state(app, "idle", None);
+    }
 }
 
 /// Records from the default microphone until told to stop (or the time limit), mixed to mono.
@@ -147,7 +186,7 @@ fn record(app: &AppHandle, stop: Receiver<()>) -> Recorded {
         }
     }
     .map_err(|err| {
-        format!("Couldn't use the microphone ({err}). Check Windows Settings → Privacy & security → Microphone.")
+        format!("Couldn't use the microphone ({err}). Check Windows Settings -> Privacy & security -> Microphone.")
     })?;
     stream.play().map_err(|err| format!("Couldn't start the microphone: {err}"))?;
 
@@ -170,7 +209,7 @@ fn record(app: &AppHandle, stop: Receiver<()>) -> Recorded {
     Ok((samples, rate))
 }
 
-/// Stops listening (the shortcut was let go), then turns the speech into text and sends it to the panel.
+/// Stops listening, then turns the speech into text and sends it to the panel.
 pub fn finish(app: &AppHandle) {
     let state = app.state::<VoiceState>();
     let Some(stop) = state.stop.lock().unwrap().take() else {
@@ -202,26 +241,180 @@ pub fn finish(app: &AppHandle) {
 fn transcribe_recording(app: &AppHandle, samples: Vec<f32>, rate: u32) -> Result<String, String> {
     let seconds = samples.len() as f32 / rate as f32;
     if seconds < MIN_SPEECH_SECS {
-        return Err("Hold the shortcut while you speak, then let go.".into());
+        return Err("Speak for a moment before stopping.".into());
     }
     let rms = (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt();
     if rms < SILENCE_RMS {
-        return Err("I didn't hear anything. Check that your microphone is on and not muted.".into());
+        return Err("Nothing was heard. Check that your microphone is on and not muted.".into());
     }
     let audio = resample(&samples, rate, WHISPER_RATE);
-    let model = load_model(app)?;
-    emit_state(app, "transcribing", None);
+    let config = app.state::<SettingsState>().voice_config();
     let started = Instant::now();
-    let text = run_whisper(&model, &audio)?;
+
+    let text = match config.stt_provider {
+        SttProvider::Local => {
+            let model = load_model(app)?;
+            emit_state(app, "transcribing", None);
+            run_whisper(&model, &audio)?
+        }
+        SttProvider::Openai => {
+            let key = key_for("openai", "OPENAI_API_KEY")
+                .ok_or("Add your OpenAI API key in Settings to use OpenAI voice transcription.")?;
+            let model = pick_model(&config.stt_model, OPENAI_STT_MODEL);
+            emit_state(app, "transcribing", None);
+            transcribe_openai_compat("OpenAI", OPENAI_STT_URL, &key, &model, &audio)?
+        }
+        SttProvider::Groq => {
+            let key = key_for("groq", "GROQ_API_KEY")
+                .ok_or("Add your Groq API key in Settings -> Voice.")?;
+            let model = pick_model(&config.stt_model, GROQ_STT_MODEL);
+            emit_state(app, "transcribing", None);
+            transcribe_openai_compat("Groq", GROQ_STT_URL, &key, &model, &audio)?
+        }
+        SttProvider::Elevenlabs => {
+            let key = key_for("elevenlabs", "ELEVENLABS_API_KEY")
+                .ok_or("Add your ElevenLabs API key in Settings -> Voice.")?;
+            let model = pick_model(&config.stt_model, ELEVENLABS_STT_MODEL);
+            emit_state(app, "transcribing", None);
+            transcribe_elevenlabs(&key, &model, &audio)?
+        }
+    };
+
     crate::diag::info(format!(
-        "voice: {seconds:.1}s of speech transcribed in {:.1}s ({} chars)",
+        "voice: {seconds:.1}s transcribed via {:?} in {:.1}s ({} chars)",
+        config.stt_provider,
         started.elapsed().as_secs_f32(),
         text.chars().count()
     ));
     if text.is_empty() {
-        return Err("I couldn't make out any words. Try again a little closer to the microphone.".into());
+        return Err("No words came through. Try again a little closer to the microphone.".into());
     }
     Ok(text)
+}
+
+fn transcribe_openai_compat(
+    name: &str,
+    url: &str,
+    key: &str,
+    model: &str,
+    audio: &[f32],
+) -> Result<String, String> {
+    let wav = encode_wav(audio, WHISPER_RATE);
+    let (content_type, body) = build_multipart(&[("model", model)], "file", "audio.wav", "audio/wav", &wav);
+    tauri::async_runtime::block_on(async {
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(url)
+            .bearer_auth(key)
+            .header("Content-Type", content_type)
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| format!("{name} transcription failed: {err}"))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error(name, status.as_u16(), &text));
+        }
+        parse_transcript(&text, name)
+    })
+}
+
+fn transcribe_elevenlabs(key: &str, model: &str, audio: &[f32]) -> Result<String, String> {
+    let wav = encode_wav(audio, WHISPER_RATE);
+    let (content_type, body) = build_multipart(&[("model_id", model)], "file", "audio.wav", "audio/wav", &wav);
+    tauri::async_runtime::block_on(async {
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(ELEVENLABS_STT_URL)
+            .header("xi-api-key", key)
+            .header("Content-Type", content_type)
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| format!("ElevenLabs transcription failed: {err}"))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error("ElevenLabs", status.as_u16(), &text));
+        }
+        parse_transcript(&text, "ElevenLabs")
+    })
+}
+
+fn parse_transcript(body: &str, provider: &str) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| format!("{provider} returned an unexpected transcription response."))?;
+    let text = value.get("text").and_then(|v| v.as_str()).unwrap_or_default();
+    Ok(clean(text))
+}
+
+fn format_api_error(provider: &str, status: u16, body: &str) -> String {
+    if status == 401 || status == 403 {
+        return format!("{provider} rejected your API key. Check it in Settings.");
+    }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+        let detail = value
+            .pointer("/error/message")
+            .or_else(|| value.pointer("/detail/message"))
+            .or_else(|| value.get("detail"))
+            .and_then(|v| v.as_str());
+        if let Some(msg) = detail {
+            return format!("{provider} transcription failed: {msg}");
+        }
+    }
+    format!("{provider} transcription failed (HTTP {status}).")
+}
+
+/// Encodes mono f32 samples (-1..1) as a standard 16-bit PCM WAV file.
+fn encode_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_bytes = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_bytes as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // byte rate
+    out.extend_from_slice(&2u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for &sample in samples {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let pcm = (clamped * i16::MAX as f32).round() as i16;
+        out.extend_from_slice(&pcm.to_le_bytes());
+    }
+    out
+}
+
+/// Builds a `multipart/form-data` request body without extra crate dependencies.
+fn build_multipart(
+    fields: &[(&str, &str)],
+    file_field: &str,
+    filename: &str,
+    mime: &str,
+    data: &[u8],
+) -> (String, Vec<u8>) {
+    let boundary = "----AsideVoiceBoundary7f9c2a4b";
+    let mut body = Vec::with_capacity(data.len() + 512);
+    for (name, value) in fields {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes());
+        body.extend_from_slice(value.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\n").as_bytes(),
+    );
+    body.extend_from_slice(format!("Content-Type: {mime}\r\n\r\n").as_bytes());
+    body.extend_from_slice(data);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
 /// Linear resampling to Whisper's 16 kHz. Plenty for speech.
@@ -357,7 +550,7 @@ pub fn get_voice_status(app: AppHandle) -> VoiceStatus {
     VoiceStatus { model_ready: model_path(&app).is_some_and(|p| p.exists()) }
 }
 
-/// Downloads the speech model ahead of time (Settings → Voice), so the first hold is instant.
+/// Downloads the speech model ahead of time (Settings -> Voice), so the first hold is instant.
 #[tauri::command]
 pub async fn prepare_voice(app: AppHandle, state: State<'_, VoiceState>) -> Result<(), String> {
     if state.busy.swap(true, Ordering::SeqCst) {
@@ -373,9 +566,24 @@ pub async fn prepare_voice(app: AppHandle, state: State<'_, VoiceState>) -> Resu
     result
 }
 
+#[tauri::command]
+pub fn start_listening(app: AppHandle) {
+    start(&app);
+}
+
+#[tauri::command]
+pub fn stop_listening(app: AppHandle) {
+    finish(&app);
+}
+
+#[tauri::command]
+pub fn cancel_listening(app: AppHandle) {
+    cancel(&app);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{clean, resample};
+    use super::{build_multipart, clean, encode_wav, parse_transcript, resample};
 
     #[test]
     fn drops_non_speech_markers() {
@@ -386,5 +594,29 @@ mod tests {
     fn resamples_to_the_right_length() {
         let one_second = vec![0.0f32; 48_000];
         assert_eq!(resample(&one_second, 48_000, 16_000).len(), 16_000);
+    }
+
+    #[test]
+    fn encodes_valid_wav_header() {
+        let wav = encode_wav(&[0.0, 0.5, -0.5, 1.0], 16_000);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(wav.len(), 44 + 8);
+    }
+
+    #[test]
+    fn builds_multipart_body() {
+        let (ct, body) = build_multipart(&[("model", "gpt-4o-mini-transcribe")], "file", "audio.wav", "audio/wav", b"WAV");
+        assert!(ct.starts_with("multipart/form-data; boundary="));
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe"));
+        assert!(text.contains("name=\"file\"; filename=\"audio.wav\""));
+        assert!(text.contains("Content-Type: audio/wav\r\n\r\nWAV"));
+    }
+
+    #[test]
+    fn parses_transcript_json() {
+        assert_eq!(parse_transcript(r#"{"text":"  How do I export? "}"#, "OpenAI").unwrap(), "How do I export?");
     }
 }

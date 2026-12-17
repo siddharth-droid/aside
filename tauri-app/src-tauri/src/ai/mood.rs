@@ -20,6 +20,25 @@ const NOTE: &str = "[remember:";
 const MAX_NOTE: usize = 400;
 const POINT: &str = "[point:";
 const MAX_POINT: usize = 120;
+const GUIDE: &str = "[guide:";
+const MAX_GUIDE: usize = 32;
+
+/// Follow-along Show me state emitted by the vision model: whether another screen step follows after clicking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guide {
+    Next,
+    Done,
+}
+
+impl Guide {
+    fn parse(body: &str) -> Option<Guide> {
+        match body.trim().to_ascii_lowercase().as_str() {
+            "next" | "continue" | "more" => Some(Guide::Next),
+            "done" | "finish" | "finished" | "complete" => Some(Guide::Done),
+            _ => None,
+        }
+    }
+}
 
 /// Something in a capture to light up: a box on a 0–1000 scale relative to the capture, and a short label.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +83,7 @@ pub struct Tags {
     pub moods: Vec<String>,
     pub notes: Vec<String>,
     pub points: Vec<Point>,
+    pub guide: Option<Guide>,
 }
 
 #[derive(Default)]
@@ -89,7 +109,7 @@ impl MoodFilter {
             let lower = rest.to_ascii_lowercase();
 
             let partial = |tag: &str| lower.len() < tag.len() && tag.starts_with(&lower);
-            if partial(TAG) || partial(NOTE) || partial(POINT) {
+            if partial(TAG) || partial(NOTE) || partial(POINT) || partial(GUIDE) {
                 self.pending = rest;
                 break;
             }
@@ -99,6 +119,8 @@ impl MoodFilter {
                 (NOTE, MAX_NOTE)
             } else if lower.starts_with(POINT) {
                 (POINT, MAX_POINT)
+            } else if lower.starts_with(GUIDE) {
+                (GUIDE, MAX_GUIDE)
             } else {
                 self.emit(&mut out, "[");
                 self.pending = rest[1..].to_string();
@@ -116,6 +138,10 @@ impl MoodFilter {
                     } else if prefix == POINT {
                         if let Some(point) = Point::parse(body) {
                             tags.points.push(point);
+                        }
+                    } else if prefix == GUIDE {
+                        if let Some(guide) = Guide::parse(body) {
+                            tags.guide = Some(guide);
                         }
                     } else if !body.is_empty() {
                         tags.notes.push(body.to_string());
@@ -242,5 +268,19 @@ mod tests {
     #[test]
     fn strip_cleans_stored_replies() {
         assert_eq!(strip("[mood:unsure] Maybe."), "Maybe.");
+    }
+
+    #[test]
+    fn pulls_out_guide_tags_across_chunks() {
+        let (out, tags) = run_tags(&[
+            "[mood:curious] Click File [point: 10 10 80 40 | File] [gui",
+            "de: next]",
+        ]);
+        assert_eq!(out.trim_end(), "Click File");
+        assert_eq!(tags.guide, Some(Guide::Next));
+
+        let (out2, tags2) = run_tags(&["All set. [guide: done]"]);
+        assert_eq!(out2.trim_end(), "All set.");
+        assert_eq!(tags2.guide, Some(Guide::Done));
     }
 }

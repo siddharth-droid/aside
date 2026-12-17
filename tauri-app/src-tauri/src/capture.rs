@@ -12,9 +12,9 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, We
 
 pub const CAPTURE_LABEL: &str = "capture";
 /// Longest side of the image sent to the model; larger captures are scaled down.
-const MAX_SIDE: u32 = 1600;
+pub(crate) const MAX_SIDE: u32 = 1600;
 /// Longest side of the thumbnail shown in the panel.
-const THUMB_SIDE: u32 = 360;
+pub(crate) const THUMB_SIDE: u32 = 360;
 
 #[derive(Default)]
 pub struct CaptureState {
@@ -22,7 +22,24 @@ pub struct CaptureState {
     monitor: Mutex<Option<(PhysicalPosition<i32>, tauri::PhysicalSize<u32>, f64)>>,
     /// The last region captured, so "show me" can light up things inside it.
     last: Mutex<Option<crate::points::Captured>>,
+    /// Downscaled 64px RGB signature of the most recent capture, used to detect UI changes.
+    last_sample: Mutex<Option<Vec<u8>>>,
 }
+
+/// Result of re-capturing the user-approved region after a follow-along click settles.
+pub struct Recaptured {
+    pub png_b64: String,
+    pub thumb_url: String,
+    /// True when almost nothing changed inside the captured region since the previous step.
+    pub unchanged: bool,
+}
+
+const SAMPLE_SIDE: u32 = 64;
+const SETTLE_INITIAL_MS: u64 = 320;
+const SETTLE_STEP_MS: u64 = 180;
+const SETTLE_MAX_STEPS: usize = 4;
+const SETTLE_DIFF_THRESHOLD: f32 = 0.012;
+const UNCHANGED_DIFF_THRESHOLD: f32 = 0.003;
 
 impl CaptureState {
     pub fn new() -> Arc<Self> {
@@ -31,6 +48,11 @@ impl CaptureState {
 
     pub fn last(&self) -> Option<crate::points::Captured> {
         *self.last.lock().unwrap()
+    }
+
+    pub fn clear_last(&self) {
+        *self.last.lock().unwrap() = None;
+        *self.last_sample.lock().unwrap() = None;
     }
 }
 
@@ -128,6 +150,7 @@ pub fn finish_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>, regio
         scale,
     });
 
+    let capture_state = Arc::clone(&state);
     std::thread::spawn(move || {
         // Let the overlay disappear from the screen before grabbing it.
         std::thread::sleep(Duration::from_millis(150));
@@ -136,6 +159,7 @@ pub fn finish_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>, regio
             return;
         };
         crate::diag::info(format!("captured {width}x{height}"));
+        *capture_state.last_sample.lock().unwrap() = Some(shrink(&rgb, width, height, SAMPLE_SIDE).0);
         let (image, w, h) = shrink(&rgb, width, height, MAX_SIDE);
         let (thumb, tw, th) = shrink(&rgb, width, height, THUMB_SIDE);
         let (Some(png), Some(thumb_png)) = (encode_png(&image, w, h), encode_png(&thumb, tw, th)) else {
@@ -152,8 +176,69 @@ pub fn finish_capture(app: AppHandle, state: State<'_, Arc<CaptureState>>, regio
     });
 }
 
+/// Re-grabs the user-approved capture region after a follow-along click once menus or dialogs settle.
+pub fn recapture_settled(state: &CaptureState) -> Option<Recaptured> {
+    let captured = state.last()?;
+    std::thread::sleep(Duration::from_millis(SETTLE_INITIAL_MS));
+
+    let mut rgb = grab(captured.x, captured.y, captured.width, captured.height)?;
+    let mut sample = shrink(&rgb, captured.width, captured.height, SAMPLE_SIDE).0;
+
+    for _ in 0..SETTLE_MAX_STEPS {
+        std::thread::sleep(Duration::from_millis(SETTLE_STEP_MS));
+        let Some(next_rgb) = grab(captured.x, captured.y, captured.width, captured.height) else {
+            break;
+        };
+        let next_sample = shrink(&next_rgb, captured.width, captured.height, SAMPLE_SIDE).0;
+        let moving = changed_ratio(&sample, &next_sample);
+        rgb = next_rgb;
+        sample = next_sample;
+        if moving < SETTLE_DIFF_THRESHOLD {
+            break;
+        }
+    }
+
+    let unchanged = {
+        let mut prev = state.last_sample.lock().unwrap();
+        let same = prev
+            .as_ref()
+            .is_some_and(|old| changed_ratio(old, &sample) < UNCHANGED_DIFF_THRESHOLD);
+        *prev = Some(sample);
+        same
+    };
+
+    let (image, w, h) = shrink(&rgb, captured.width, captured.height, MAX_SIDE);
+    let (thumb, tw, th) = shrink(&rgb, captured.width, captured.height, THUMB_SIDE);
+    let (png, thumb_png) = (encode_png(&image, w, h)?, encode_png(&thumb, tw, th)?);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    Some(Recaptured {
+        png_b64: b64.encode(png),
+        thumb_url: format!("data:image/png;base64,{}", b64.encode(thumb_png)),
+        unchanged,
+    })
+}
+
+/// Fraction of RGB pixels whose total channel delta exceeds minor rendering/subpixel noise.
+fn changed_ratio(a: &[u8], b: &[u8]) -> f32 {
+    if a.len() != b.len() || a.len() < 3 {
+        return 1.0;
+    }
+    let pixels = a.len() / 3;
+    let changed = a
+        .chunks_exact(3)
+        .zip(b.chunks_exact(3))
+        .filter(|(pa, pb)| {
+            let dr = (pa[0] as i32 - pb[0] as i32).unsigned_abs();
+            let dg = (pa[1] as i32 - pb[1] as i32).unsigned_abs();
+            let db = (pa[2] as i32 - pb[2] as i32).unsigned_abs();
+            dr + dg + db > 24
+        })
+        .count();
+    changed as f32 / pixels as f32
+}
+
 /// Box-filter downscale of an RGB image so its longest side is at most `max`.
-fn shrink(rgb: &[u8], w: u32, h: u32, max: u32) -> (Vec<u8>, u32, u32) {
+pub(crate) fn shrink(rgb: &[u8], w: u32, h: u32, max: u32) -> (Vec<u8>, u32, u32) {
     let long = w.max(h);
     if long <= max {
         return (rgb.to_vec(), w, h);
@@ -186,7 +271,7 @@ fn shrink(rgb: &[u8], w: u32, h: u32, max: u32) -> (Vec<u8>, u32, u32) {
     (out, nw, nh)
 }
 
-fn encode_png(rgb: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(rgb: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     {
         let mut encoder = png::Encoder::new(&mut bytes, w, h);
@@ -242,4 +327,24 @@ fn grab(x: i32, y: i32, w: u32, h: u32) -> Option<Vec<u8>> {
 #[cfg(not(windows))]
 fn grab(_x: i32, _y: i32, _w: u32, _h: u32) -> Option<Vec<u8>> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed_ratio;
+
+    #[test]
+    fn changed_ratio_ignores_minor_noise_and_spots_real_changes() {
+        let base = vec![100u8; 300];
+        let mut slight = base.clone();
+        slight[0] = 106;
+        slight[1] = 105;
+        assert_eq!(changed_ratio(&base, &slight), 0.0);
+
+        let mut moved = base.clone();
+        for p in moved.chunks_exact_mut(3).take(25) {
+            p[0] = 200;
+        }
+        assert!((changed_ratio(&base, &moved) - 0.25).abs() < 0.001);
+    }
 }
